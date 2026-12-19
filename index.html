@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+        <meta name="color-scheme" content="dark" />
+        <title>Maze Fortress · 3D 迷宫</title>
+    </head>
+
+    <body>
+        <pc-app>
+            <pc-material id="wall" diffuse="#93a7c9" roughness="0.82"></pc-material>
+            <pc-material id="floor" diffuse="#3a4763" roughness="0.95"></pc-material>
+            <pc-material id="ground" diffuse="#0d1219" roughness="1"></pc-material>
+            <pc-material
+                id="goal"
+                diffuse="#2ee6a8"
+                emissive="#12b981"
+                emissive-intensity="1.4"
+                roughness="0.3"
+            ></pc-material>
+            <pc-material
+                id="goal-beam"
+                diffuse="#2ee6a8"
+                emissive="#2ee6a8"
+                emissive-intensity="2"
+                opacity="0.28"
+                blend-type="normal"
+                depth-write="false"
+            ></pc-material>
+            <pc-material
+                id="startpad"
+                diffuse="#ffd166"
+                emissive="#7a5a00"
+                emissive-intensity="0.5"
+                roughness="0.6"
+            ></pc-material>
+
+            <pc-scene ambient-light="#46587a" fog="linear" fog-start="85" fog-end="210" fog-color="#0d1220">
+                <pc-entity name="camera">
+                    <pc-camera clear-color="#0d1220" fov="50" far-clip="400"></pc-camera>
+                </pc-entity>
+
+                <pc-entity name="sun" rotation="50 35 0">
+                    <pc-light
+                        type="directional"
+                        color="#ffe9c4"
+                        intensity="2.1"
+                        cast-shadows="true"
+                        shadow-distance="90"
+                        shadow-resolution="2048"
+                        shadow-bias="0.35"
+                        normal-offset-bias="0.7"
+                    ></pc-light>
+                </pc-entity>
+
+                <!-- Maze walls are generated in src/main.ts -->
+                <pc-entity name="maze"></pc-entity>
+
+                <pc-entity name="floor" position="0 -0.2 0">
+                    <pc-render type="box" material="floor" receive-shadows="true"></pc-render>
+                </pc-entity>
+
+                <pc-entity name="ground" position="0 -0.46 0" scale="400 0.4 400">
+                    <pc-render type="box" material="ground" receive-shadows="true"></pc-render>
+                </pc-entity>
+
+                <pc-entity name="startpad" scale="0.9 0.04 0.9">
+                    <pc-render type="cylinder" material="startpad" receive-shadows="true"></pc-render>
+                </pc-entity>
+
+                <pc-entity name="goal">
+                    <pc-entity name="disc" position="0 0.05 0" scale="1.15 0.1 1.15">
+                        <pc-render type="cylinder" material="goal"></pc-render>
+                    </pc-entity>
+                    <pc-entity name="beam" position="0 1.7 0" scale="0.34 3.4 0.34">
+                        <pc-render type="cylinder" material="goal-beam"></pc-render>
+                    </pc-entity>
+                </pc-entity>
+
+                <!-- Cartoon character rig is generated in src/character.ts -->
+                <pc-entity name="player"></pc-entity>
+            </pc-scene>
+        </pc-app>
+
+        <div id="hud"></div>
+        <div class="hint">
+            WASD / 方向键自由移动 · E 切换第一人称 · Space 跳跃翻墙 · Shift 冲刺 · 中键调俯仰 · R 新迷宫 ·
+            <kbd>`</kbd> Inspector
+        </div>
+
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
