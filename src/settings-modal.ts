@@ -2,6 +2,7 @@ import type { BodyTypeSetting } from './character';
 
 export interface GameSettings {
     shadows: boolean;
+    showFps: boolean;
     spectateSpeed: number;
     spectateAutoStyle: boolean;
     defaultSize: number;
@@ -20,6 +21,7 @@ export class SettingsModal {
     private settings: GameSettings;
     private readonly callbacks: SettingsModalCallbacks;
     private readonly bodyTypeSelect: HTMLSelectElement;
+    private readonly showFpsInput: HTMLInputElement;
 
     constructor(initial: GameSettings, callbacks: SettingsModalCallbacks) {
         this.settings = { ...initial };
@@ -47,6 +49,14 @@ export class SettingsModal {
                             <small>关闭可提升低配设备帧率</small>
                         </span>
                         <input type="checkbox" data-key="shadows" ${initial.shadows ? 'checked' : ''} />
+                    </label>
+
+                    <label class="settings-row">
+                        <span class="settings-label">
+                            <strong>显示帧率 (FPS)</strong>
+                            <small>在画面右上角实时显示当前 FPS</small>
+                        </span>
+                        <input type="checkbox" data-key="showFps" ${initial.showFps ? 'checked' : ''} />
                     </label>
 
                     <label class="settings-row">
@@ -135,6 +145,12 @@ export class SettingsModal {
             this.callbacks.onChange({ ...this.settings });
         });
 
+        this.showFpsInput = this.backdrop.querySelector('input[data-key="showFps"]') as HTMLInputElement;
+        this.showFpsInput.addEventListener('change', () => {
+            this.settings.showFps = this.showFpsInput.checked;
+            this.callbacks.onChange({ ...this.settings });
+        });
+
         const autoStyleInput = this.backdrop.querySelector('input[data-key="spectateAutoStyle"]') as HTMLInputElement;
         autoStyleInput.addEventListener('change', () => {
             this.settings.spectateAutoStyle = autoStyleInput.checked;
@@ -173,6 +189,7 @@ export class SettingsModal {
     sync(next: GameSettings) {
         this.settings = { ...next };
         this.bodyTypeSelect.value = next.bodyType;
+        this.showFpsInput.checked = next.showFps;
     }
 
     get isOpen(): boolean {

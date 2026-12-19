@@ -43,7 +43,7 @@ function turnHeading(heading: CardinalDirection, step: -1 | 1): CardinalDirectio
     return CARDINALS[(idx + step + 4) % 4];
 }
 
-/** Converts navigation bearing (0=north, 90=east) to PlayCanvas world yaw (180=north, 90=east, 0=south). */
+/** 将导航方位角（0=北, 90=东）转换为 PlayCanvas 世界偏航角（180=北, 90=东, 0=南）。 */
 export function navDegToWorldYaw(navDeg: number): number {
     return 180 - navDeg;
 }
@@ -78,9 +78,8 @@ class AbortActionError extends Error {
 }
 
 /**
- * Executes a {@link MazeAIController} inside the live PlayCanvas maze loop,
- * enforcing limited vision (5 front + left/right), 5s game-time dash cooldown,
- * and 1s game-time compass reading.
+ * 在实时 PlayCanvas 迷宫循环中驱动 {@link MazeAIController} 执行，
+ * 严格约束局部视野（前方 5 格 / 高个子 6 格 + 左右各 1 格）、冲刺冷却时间与指南针/掷骰耗时。
  */
 export class MazeAIRunner {
     private readonly host: MazeAIRunnerHost;
@@ -89,7 +88,7 @@ export class MazeAIRunner {
 
     private readonly diceRoller = new DiceRoller();
     private activeTraits: BodyTypeTraits = getBodyTypeTraits('normal');
-    private facingDeg = 180; // start facing south (matches PlayerMover default)
+    private facingDeg = 180; // 初始朝南（与 PlayerMover 默认朝向一致）
     private dashCooldown = 0;
     private currentThought = '';
     private running = false;
@@ -128,7 +127,7 @@ export class MazeAIRunner {
         this.stop();
         this.activeTraits = getBodyTypeTraits(bot.bodyType);
         this.diceRoller.reset();
-        this.facingDeg = 180; // south
+        this.facingDeg = 180; // 初始朝南
         this.dashCooldown = 0;
         this.currentThought = '';
         this.running = true;
@@ -223,6 +222,11 @@ export class MazeAIRunner {
         };
     }
 
+    /**
+     * 构造受限视野快照：
+     * 正前方按当前体态视距（默认 5 格，高个子 6 格）连续探测，遇到第一面墙即停止；
+     * 左右两侧仅可见紧邻的 1 格，不可见身后。
+     */
     private observe(): VisionSnapshot {
         const maze = this.host.getMaze();
         const cell = this.host.getCell();
@@ -244,7 +248,7 @@ export class MazeAIRunner {
             openRight: canMove(maze, vx, vy, rightDir),
         });
 
-        // Front: up to frontVisionCells (5 default, 6 for 'tall') straight ahead, occluded by the first wall.
+        // 正前方：最多 frontVisionCells 格（默认 5，高个子 6），遇墙遮挡即止。
         const front: VisibleCell[] = [];
         let cx = cell.x;
         let cy = cell.y;
@@ -257,7 +261,7 @@ export class MazeAIRunner {
             front.push(makeVisibleCell(cx, cy, dist));
         }
 
-        // Left: 1 adjacent cell if not blocked by a wall.
+        // 左侧：未被墙挡住时返回紧邻的 1 格。
         let left: VisibleCell | null = null;
         if (canMove(maze, cell.x, cell.y, leftDir)) {
             const d = DIRECTION_DELTAS[leftDir];

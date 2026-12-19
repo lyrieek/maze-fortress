@@ -2,6 +2,8 @@ import { MaterialElement, whenReady } from '@playcanvas/web-components';
 import type { EntityElement } from '@playcanvas/web-components';
 import {
     BLEND_ADDITIVE,
+    BLEND_NONE,
+    BLEND_NORMAL,
     Color,
     Entity,
     FOG_LINEAR,
@@ -43,11 +45,21 @@ import { Hud, formatTime } from './hud';
 import type { Direction, MazeData, MazeOptimizationStep, MazeWallSegment } from './maze';
 import { DIRECTION_DELTAS, canMove, generateMaze } from './maze';
 import { describeMazeStyle, mazeStyleFromHex, type MazeStyleParams } from './maze-style';
+import { MazeProps, type PropCollider } from './maze-props';
+import { DEFAULT_LAB_CONFIG, MazeLabPanel, type LabViewAngle, type MazeLabConfig } from './maze-lab';
 import { PaintTrail } from './paint-trail';
 import { SettingsModal, type GameSettings } from './settings-modal';
 import { SpectateLineup, hashKeyToHex, type ApprovedRacerEntry } from './spectate-lineup';
 import { StartScene } from './start-scene';
-import { createFloorTexture, createMoonTexture, createOuterWallTexture, createWallTexture } from './textures';
+import {
+    createFloorTexture,
+    createGraffitiWallTexture,
+    createMoonTexture,
+    createOuterWallTexture,
+    createSunTexture,
+    createWallTexture,
+    type TextureSet,
+} from './textures';
 import './style.css';
 
 const CELL = 2;
@@ -111,6 +123,28 @@ function resolveCircleAabb(px: number, pz: number, radius: number, box: WallBox)
     if (minPen === right) return [box.maxX + radius, pz];
     if (minPen === top) return [px, box.minZ - radius];
     return [px, box.maxZ + radius];
+}
+
+/** 圆-圆水平碰撞推离：防止小人与中立装饰道具穿模，同时允许沿边缘平滑滑过。 */
+function resolveCircleCircle(
+    px: number,
+    pz: number,
+    radius: number,
+    cx: number,
+    cz: number,
+    otherRadius: number,
+): [number, number] {
+    const minDist = radius + otherRadius;
+    const dx = px - cx;
+    const dz = pz - cz;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= minDist * minDist) return [px, pz];
+    if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        return [px + (dx / dist) * push, pz + (dz / dist) * push];
+    }
+    return [px + minDist, pz];
 }
 
 const FLASHLIGHT_WALL_MARGIN = 0.08;
@@ -195,6 +229,7 @@ class PlayerMover extends Script {
     cell: Cell = { x: 0, y: 0 };
     mazeSize = 13;
     walls: WallBox[] = [];
+    propColliders: PropCollider[] = [];
     goalPos = new Vec3(0, 0, 0);
     onStep: ((cell: Cell) => void) | null = null;
     onMoveTick: ((x: number, z: number, moving: boolean, onGround: boolean) => void) | null = null;
@@ -415,6 +450,10 @@ class PlayerMover extends Script {
             px += stepX;
             pz += stepZ;
             for (let pass = 0; pass < 2; pass++) {
+                for (const col of this.propColliders) {
+                    if (this.posY >= col.height - 0.1) continue;
+                    [px, pz] = resolveCircleCircle(px, pz, this.collisionRadius, col.x, col.z, col.radius);
+                }
                 for (const box of this.walls) {
                     if (clearsInterior && !box.isOuter) continue;
                     [px, pz] = resolveCircleAabb(px, pz, this.collisionRadius, box);
@@ -655,6 +694,8 @@ const goalEntity = await entityOf('pc-entity[name="goal"]');
 const playerEntity = await entityOf('pc-entity[name="player"]');
 const cameraEntity = await entityOf('pc-entity[name="camera"]');
 const sunEntity = await entityOf('pc-entity[name="sun"]');
+const skyFillEntity = await entityOf('pc-entity[name="sky-fill"]');
+const bounceFillEntity = await entityOf('pc-entity[name="bounce-fill"]');
 
 const paintTrailsRoot = new Entity('paint-trails');
 app.root.addChild(paintTrailsRoot);
@@ -693,32 +734,91 @@ const celestialRoot = new Entity('celestial_body');
 celestialRoot.setLocalPosition(0, 145, 0);
 sunEntity.addChild(celestialRoot);
 
+const sunTexture = createSunTexture(graphicsDevice);
 const sunCoreMat = new StandardMaterial();
 sunCoreMat.diffuse = new Color(0, 0, 0);
+sunCoreMat.emissiveMap = sunTexture;
 sunCoreMat.emissive = new Color().fromString('#ffd085');
-sunCoreMat.emissiveIntensity = 2.2;
+sunCoreMat.emissiveIntensity = 2.0;
 sunCoreMat.useFog = false;
 sunCoreMat.update();
+
+const sunInnerGlowMat = new StandardMaterial();
+sunInnerGlowMat.diffuse = new Color(0, 0, 0);
+sunInnerGlowMat.emissive = new Color().fromString('#ffba52');
+sunInnerGlowMat.emissiveIntensity = 1.65;
+sunInnerGlowMat.opacity = 0.34;
+sunInnerGlowMat.blendType = BLEND_ADDITIVE;
+sunInnerGlowMat.depthWrite = false;
+sunInnerGlowMat.useFog = false;
+sunInnerGlowMat.update();
 
 const sunHaloMat = new StandardMaterial();
 sunHaloMat.diffuse = new Color(0, 0, 0);
 sunHaloMat.emissive = new Color().fromString('#ff984d');
-sunHaloMat.emissiveIntensity = 1.4;
-sunHaloMat.opacity = 0.26;
+sunHaloMat.emissiveIntensity = 1.35;
+sunHaloMat.opacity = 0.2;
 sunHaloMat.blendType = BLEND_ADDITIVE;
 sunHaloMat.depthWrite = false;
 sunHaloMat.useFog = false;
 sunHaloMat.update();
 
+const sunRayMat = new StandardMaterial();
+sunRayMat.diffuse = new Color(0, 0, 0);
+sunRayMat.emissive = new Color().fromString('#ffe08a');
+sunRayMat.emissiveIntensity = 1.5;
+sunRayMat.opacity = 0.42;
+sunRayMat.blendType = BLEND_ADDITIVE;
+sunRayMat.depthWrite = false;
+sunRayMat.useFog = false;
+sunRayMat.update();
+
 const sunVisual = new Entity('sun_visual');
 const sunCore = new Entity('sun_core');
 sunCore.addComponent('render', { type: 'sphere', material: sunCoreMat, castShadows: false, receiveShadows: false });
-sunCore.setLocalScale(11, 11, 11);
+sunCore.setLocalScale(11.5, 11.5, 11.5);
+const sunInnerGlow = new Entity('sun_inner_glow');
+sunInnerGlow.addComponent('render', {
+    type: 'sphere',
+    material: sunInnerGlowMat,
+    castShadows: false,
+    receiveShadows: false,
+});
+sunInnerGlow.setLocalScale(16.2, 16.2, 16.2);
 const sunHalo = new Entity('sun_halo');
 sunHalo.addComponent('render', { type: 'sphere', material: sunHaloMat, castShadows: false, receiveShadows: false });
-sunHalo.setLocalScale(22, 22, 22);
+sunHalo.setLocalScale(26, 26, 26);
+
+const sunRaysInner = new Entity('sun_rays_inner');
+for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    const isLong = i % 2 === 0;
+    const dist = isLong ? 9.2 : 8.1;
+    const ray = new Entity(`sun_ray_inner_${i}`);
+    ray.addComponent('render', { type: 'cone', material: sunRayMat, castShadows: false, receiveShadows: false });
+    ray.setLocalPosition(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+    ray.setLocalEulerAngles(0, (-angle * 180) / Math.PI, -90);
+    ray.setLocalScale(isLong ? 1.85 : 1.25, isLong ? 5.6 : 3.6, isLong ? 1.85 : 1.25);
+    sunRaysInner.addChild(ray);
+}
+
+const sunRaysOuter = new Entity('sun_rays_outer');
+for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const ray = new Entity(`sun_ray_outer_${i}`);
+    ray.addComponent('render', { type: 'cone', material: sunRayMat, castShadows: false, receiveShadows: false });
+    ray.setLocalPosition(Math.cos(angle) * 10.6, 0, Math.sin(angle) * 10.6);
+    ray.setLocalEulerAngles(0, (-angle * 180) / Math.PI, -90);
+    ray.setLocalScale(1.15, 4.4, 1.15);
+    sunRaysOuter.addChild(ray);
+}
+sunRaysOuter.setLocalEulerAngles(18, 0, -12);
+
 sunVisual.addChild(sunCore);
+sunVisual.addChild(sunInnerGlow);
 sunVisual.addChild(sunHalo);
+sunVisual.addChild(sunRaysInner);
+sunVisual.addChild(sunRaysOuter);
 celestialRoot.addChild(sunVisual);
 
 const moonTexture = createMoonTexture(graphicsDevice);
@@ -726,52 +826,266 @@ const moonCoreMat = new StandardMaterial();
 moonCoreMat.diffuse = new Color(0, 0, 0);
 moonCoreMat.emissiveMap = moonTexture;
 moonCoreMat.emissive = new Color().fromString('#dce8ff');
-moonCoreMat.emissiveIntensity = 1.35;
+moonCoreMat.emissiveIntensity = 1.45;
 moonCoreMat.useFog = false;
 moonCoreMat.update();
 
+const moonInnerGlowMat = new StandardMaterial();
+moonInnerGlowMat.diffuse = new Color(0, 0, 0);
+moonInnerGlowMat.emissive = new Color().fromString('#9ec0ff');
+moonInnerGlowMat.emissiveIntensity = 1.25;
+moonInnerGlowMat.opacity = 0.28;
+moonInnerGlowMat.blendType = BLEND_ADDITIVE;
+moonInnerGlowMat.depthWrite = false;
+moonInnerGlowMat.useFog = false;
+moonInnerGlowMat.update();
+
 const moonHaloMat = new StandardMaterial();
 moonHaloMat.diffuse = new Color(0, 0, 0);
-moonHaloMat.emissive = new Color().fromString('#6b93d6');
-moonHaloMat.emissiveIntensity = 1.1;
+moonHaloMat.emissive = new Color().fromString('#5b84cf');
+moonHaloMat.emissiveIntensity = 1.15;
 moonHaloMat.opacity = 0.2;
 moonHaloMat.blendType = BLEND_ADDITIVE;
 moonHaloMat.depthWrite = false;
 moonHaloMat.useFog = false;
 moonHaloMat.update();
 
+const moonRingMat = new StandardMaterial();
+moonRingMat.diffuse = new Color(0, 0, 0);
+moonRingMat.emissive = new Color().fromString('#cfe0ff');
+moonRingMat.emissiveIntensity = 1.4;
+moonRingMat.opacity = 0.36;
+moonRingMat.blendType = BLEND_ADDITIVE;
+moonRingMat.depthWrite = false;
+moonRingMat.useFog = false;
+moonRingMat.update();
+
 const moonVisual = new Entity('moon_visual');
 const moonCore = new Entity('moon_core');
 moonCore.addComponent('render', { type: 'sphere', material: moonCoreMat, castShadows: false, receiveShadows: false });
-moonCore.setLocalScale(9.5, 9.5, 9.5);
+moonCore.setLocalScale(10.2, 10.2, 10.2);
+const moonInnerGlow = new Entity('moon_inner_glow');
+moonInnerGlow.addComponent('render', {
+    type: 'sphere',
+    material: moonInnerGlowMat,
+    castShadows: false,
+    receiveShadows: false,
+});
+moonInnerGlow.setLocalScale(13.2, 13.2, 13.2);
 const moonHalo = new Entity('moon_halo');
 moonHalo.addComponent('render', { type: 'sphere', material: moonHaloMat, castShadows: false, receiveShadows: false });
-moonHalo.setLocalScale(19, 19, 19);
+moonHalo.setLocalScale(22.5, 22.5, 22.5);
+
+// Delicate tilted starlight rings around the moon (built from PlayCanvas box primitives)
+const buildStarRing = (name: string, radius: number, thickness: number, segments: number) => {
+    const ring = new Entity(name);
+    const segLen = (2 * Math.PI * radius) / segments * 1.06;
+    for (let i = 0; i < segments; i++) {
+        const a = (i / segments) * Math.PI * 2;
+        const seg = new Entity(`${name}_seg_${i}`);
+        seg.addComponent('render', { type: 'box', material: moonRingMat, castShadows: false, receiveShadows: false });
+        seg.setLocalPosition(Math.cos(a) * radius, 0, Math.sin(a) * radius);
+        seg.setLocalEulerAngles(0, (-a * 180) / Math.PI, 0);
+        seg.setLocalScale(thickness, thickness * 0.7, segLen);
+        ring.addChild(seg);
+    }
+    return ring;
+};
+
+const moonOrbitA = new Entity('moon_orbit_a');
+moonOrbitA.setLocalEulerAngles(24, 0, 14);
+const moonRingA = buildStarRing('moon_ring_a', 8.1, 0.14, 32);
+moonOrbitA.addChild(moonRingA);
+for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.3;
+    const mote = new Entity(`moon_mote_a_${i}`);
+    mote.addComponent('render', { type: 'sphere', material: moonCoreMat, castShadows: false, receiveShadows: false });
+    const ms = i % 2 === 0 ? 0.72 : 0.48;
+    mote.setLocalScale(ms, ms, ms);
+    mote.setLocalPosition(Math.cos(a) * 8.1, 0, Math.sin(a) * 8.1);
+    moonOrbitA.addChild(mote);
+}
+
+const moonOrbitB = new Entity('moon_orbit_b');
+moonOrbitB.setLocalEulerAngles(-32, 22, -18);
+const moonRingB = buildStarRing('moon_ring_b', 9.8, 0.1, 36);
+moonOrbitB.addChild(moonRingB);
+for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const mote = new Entity(`moon_mote_b_${i}`);
+    mote.addComponent('render', { type: 'sphere', material: moonCoreMat, castShadows: false, receiveShadows: false });
+    mote.setLocalScale(0.46, 0.46, 0.46);
+    mote.setLocalPosition(Math.cos(a) * 9.8, 0, Math.sin(a) * 9.8);
+    moonOrbitB.addChild(mote);
+}
+
 moonVisual.addChild(moonCore);
+moonVisual.addChild(moonInnerGlow);
 moonVisual.addChild(moonHalo);
+moonVisual.addChild(moonOrbitA);
+moonVisual.addChild(moonOrbitB);
 celestialRoot.addChild(moonVisual);
 
 const starsRoot = new Entity('night_stars');
-const starMat = new StandardMaterial();
-starMat.diffuse = new Color(0, 0, 0);
-starMat.emissive = new Color().fromString('#dce8ff');
-starMat.emissiveIntensity = 1.6;
-starMat.useFog = false;
-starMat.update();
+const starPalette = ['#dce8ff', '#ffffff', '#b8d4ff', '#ffeec2'];
+const starMats = starPalette.map((hex) => {
+    const mat = new StandardMaterial();
+    mat.diffuse = new Color(0, 0, 0);
+    mat.emissive = new Color().fromString(hex);
+    mat.emissiveIntensity = 1.65;
+    mat.useFog = false;
+    mat.update();
+    return mat;
+});
 const starRng = createHexRng('57A2', 0x9911);
-for (let i = 0; i < 48; i++) {
+const twinkleStars: Array<{ entity: Entity; baseScale: number; phase: number; speed: number }> = [];
+for (let i = 0; i < 64; i++) {
     const star = new Entity(`star_${i}`);
-    const s = 0.28 + starRng() * 0.42;
-    star.addComponent('render', { type: 'box', material: starMat, castShadows: false, receiveShadows: false });
-    star.setLocalPosition((starRng() - 0.5) * 260, 14 + starRng() * 88, -135 - starRng() * 45);
+    const s = 0.26 + starRng() * 0.48;
+    const mat = starMats[Math.floor(starRng() * starMats.length)];
+    star.addComponent('render', {
+        type: starRng() > 0.35 ? 'sphere' : 'box',
+        material: mat,
+        castShadows: false,
+        receiveShadows: false,
+    });
+    star.setLocalPosition((starRng() - 0.5) * 280, 12 + starRng() * 94, -132 - starRng() * 52);
     star.setLocalScale(s, s, s);
     starsRoot.addChild(star);
+    twinkleStars.push({ entity: star, baseScale: s, phase: starRng() * Math.PI * 2, speed: 1.5 + starRng() * 2.5 });
 }
 app.root.addChild(starsRoot);
 
-let wallTexture: Texture | null = null;
-let outerWallTexture: Texture | null = null;
-let floorTexture: Texture | null = null;
+// 天空程序化云朵层（低多边形圆润云团，随时间段自动切换色调并缓慢飘动）
+const cloudsRoot = new Entity('sky_clouds');
+const cloudMainMat = new StandardMaterial();
+cloudMainMat.diffuse = new Color(0, 0, 0);
+cloudMainMat.emissive = new Color().fromString('#f4f7fc');
+cloudMainMat.emissiveIntensity = 1.05;
+cloudMainMat.opacity = 0.88;
+cloudMainMat.blendType = BLEND_NORMAL;
+cloudMainMat.depthWrite = false;
+cloudMainMat.useFog = false;
+cloudMainMat.update();
+
+const cloudShadeMat = new StandardMaterial();
+cloudShadeMat.diffuse = new Color(0, 0, 0);
+cloudShadeMat.emissive = new Color().fromString('#cfd9ea');
+cloudShadeMat.emissiveIntensity = 0.9;
+cloudShadeMat.opacity = 0.82;
+cloudShadeMat.blendType = BLEND_NORMAL;
+cloudShadeMat.depthWrite = false;
+cloudShadeMat.useFog = false;
+cloudShadeMat.update();
+
+interface SkyCloud {
+    entity: Entity;
+    x: number;
+    y: number;
+    z: number;
+    speed: number;
+    baseY: number;
+    bobPhase: number;
+}
+
+const CLOUD_MIN_X = -155;
+const CLOUD_MAX_X = 155;
+const cloudRng = createHexRng('C10D', 0x4b7e);
+const skyClouds: SkyCloud[] = [];
+
+for (let i = 0; i < 16; i++) {
+    const cloud = new Entity(`cloud_${i}`);
+    const puffs = 4 + Math.floor(cloudRng() * 4);
+    const scale = 1.15 + cloudRng() * 1.45;
+    for (let p = 0; p < puffs; p++) {
+        const isBase = p === 0 || cloudRng() < 0.35;
+        const puff = new Entity(`cloud_${i}_puff_${p}`);
+        puff.addComponent('render', {
+            type: 'sphere',
+            material: isBase ? cloudShadeMat : cloudMainMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        const spreadX = (p - (puffs - 1) * 0.5) * (3.6 + cloudRng() * 1.1);
+        const offsetY = isBase ? -0.55 - cloudRng() * 0.35 : 0.4 + cloudRng() * 1.85;
+        const offsetZ = (cloudRng() - 0.5) * 3.0;
+        const rx = (4.8 + cloudRng() * 2.8) * scale * (isBase ? 1.18 : 0.92);
+        const ry = (2.1 + cloudRng() * 1.3) * scale * (isBase ? 0.8 : 1.0);
+        const rz = (3.5 + cloudRng() * 1.9) * scale;
+        puff.setLocalPosition(spreadX * scale, offsetY * scale, offsetZ * scale);
+        puff.setLocalScale(rx, ry, rz);
+        cloud.addChild(puff);
+    }
+
+    const cx = CLOUD_MIN_X + cloudRng() * (CLOUD_MAX_X - CLOUD_MIN_X);
+    const cy = 28 + cloudRng() * 34;
+    const cz = -58 - cloudRng() * 105;
+    cloud.setLocalPosition(cx, cy, cz);
+    cloudsRoot.addChild(cloud);
+    skyClouds.push({
+        entity: cloud,
+        x: cx,
+        y: cy,
+        z: cz,
+        speed: 1.05 + cloudRng() * 1.65,
+        baseY: cy,
+        bobPhase: cloudRng() * Math.PI * 2,
+    });
+}
+app.root.addChild(cloudsRoot);
+
+function updateCloudAppearance(timeOfDay: 'morning' | 'noon' | 'night') {
+    if (timeOfDay === 'morning') {
+        cloudMainMat.emissive = new Color().fromString('#ffe8d1');
+        cloudMainMat.emissiveIntensity = 1.0;
+        cloudMainMat.opacity = 0.82;
+        cloudShadeMat.emissive = new Color().fromString('#d6b8b0');
+        cloudShadeMat.emissiveIntensity = 0.88;
+        cloudShadeMat.opacity = 0.74;
+    } else if (timeOfDay === 'noon') {
+        cloudMainMat.emissive = new Color().fromString('#f8fbff');
+        cloudMainMat.emissiveIntensity = 1.08;
+        cloudMainMat.opacity = 0.9;
+        cloudShadeMat.emissive = new Color().fromString('#cddbf0');
+        cloudShadeMat.emissiveIntensity = 0.92;
+        cloudShadeMat.opacity = 0.8;
+    } else {
+        cloudMainMat.emissive = new Color().fromString('#3d4e70');
+        cloudMainMat.emissiveIntensity = 0.72;
+        cloudMainMat.opacity = 0.56;
+        cloudShadeMat.emissive = new Color().fromString('#24314c');
+        cloudShadeMat.emissiveIntensity = 0.6;
+        cloudShadeMat.opacity = 0.5;
+    }
+    cloudMainMat.update();
+    cloudShadeMat.update();
+}
+
+let wallTexture: TextureSet | null = null;
+let outerWallTexture: TextureSet | null = null;
+let floorTexture: TextureSet | null = null;
+
+function destroyTextureSet(set: TextureSet | null) {
+    set?.diffuse.destroy();
+    set?.normal.destroy();
+}
+
+// 迷宫中立装饰道具（垃圾桶 / 邮筒 / 扫把 / 花盆 / 路灯），不参与碰撞
+const mazeProps = new MazeProps();
+app.root.addChild(mazeProps.root);
+
+// 终点柔和辉光：低强度、平方反比衰减的绿色 omni 光，照亮周围墙面与地面
+const goalGlow = new Entity('goal_glow_light');
+goalGlow.addComponent('light', {
+    type: 'omni',
+    color: new Color().fromString('#5cf2c0'),
+    intensity: 1.4,
+    range: 4.6,
+    falloffMode: 1,
+    castShadows: false,
+});
+goalGlow.setLocalPosition(0, 1.1, 0);
+goalEntity.addChild(goalGlow);
 
 function setGoalWonVisual(isWon: boolean) {
     if (isWon) {
@@ -988,13 +1302,94 @@ function clearHoverIndicators() {
     lastHoverPathKey = '';
 }
 
-type AppMode = 'menu' | 'lineup' | 'play' | 'spectate';
+type AppMode = 'menu' | 'lineup' | 'play' | 'spectate' | 'lab';
 
 let appMode: AppMode = 'menu';
+let labConfig: MazeLabConfig = { ...DEFAULT_LAB_CONFIG };
+let labYaw = 32;
+let labPitch = 42;
+let labDistance = 28;
+let labDragging = false;
+let labTime = 0;
+let celestialTime = 0;
+const labWallMat = new StandardMaterial();
+const labCapMat = new StandardMaterial();
+
+const LAB_GRAFFITI_PHRASES = [
+    '此路不通',
+    '快回去',
+    '向左走',
+    '向右走',
+    '墙后是终点',
+    '无终点',
+    '别信这句',
+    '终点在背后',
+    '你又转回来了',
+    '这里什么都没有',
+    '出口在上面?',
+    '其实这里是起点',
+] as const;
+
+let labGraffitiStyleHex = '';
+let labGraffitiMats: StandardMaterial[] = [];
+let labGraffitiTextures: Texture[] = [];
+
+function ensureLabGraffitiMaterials(opacity: number, isTransparent: boolean): StandardMaterial[] {
+    if (labGraffitiStyleHex !== styleParams.hex || labGraffitiMats.length === 0) {
+        for (const tex of labGraffitiTextures) tex.destroy();
+        for (const mat of labGraffitiMats) mat.destroy();
+        labGraffitiTextures = [];
+        labGraffitiMats = [];
+        labGraffitiStyleHex = styleParams.hex;
+
+        for (let i = 0; i < LAB_GRAFFITI_PHRASES.length; i++) {
+            const seed = ((parseInt(styleParams.hex, 16) + i * 977) & 0xffff).toString(16).padStart(4, '0');
+            const tex = createGraffitiWallTexture(graphicsDevice, styleParams, LAB_GRAFFITI_PHRASES[i], seed);
+            const mat = new StandardMaterial();
+            mat.diffuse = Color.WHITE;
+            mat.diffuseMap = tex;
+            mat.glossInvert = true;
+            mat.gloss = styleParams.wallRoughness;
+            mat.opacity = opacity;
+            mat.blendType = isTransparent ? BLEND_NORMAL : BLEND_NONE;
+            mat.depthWrite = true;
+            mat.update();
+            labGraffitiTextures.push(tex);
+            labGraffitiMats.push(mat);
+        }
+    } else {
+        for (const mat of labGraffitiMats) {
+            mat.gloss = styleParams.wallRoughness;
+            mat.opacity = opacity;
+            mat.blendType = isTransparent ? BLEND_NORMAL : BLEND_NONE;
+            mat.depthWrite = true;
+            mat.update();
+        }
+    }
+    return labGraffitiMats;
+}
 let size = 13;
 let layoutHex = randomHex();
 let maze = generateMaze(size, size, createHexRng(layoutHex));
-let styleParams: MazeStyleParams = mazeStyleFromHex(randomHex());
+function randomDaytimeStyleHex(): string {
+    for (let i = 0; i < 32; i++) {
+        const hex = randomHex();
+        if (mazeStyleFromHex(hex).timeOfDay !== 'night') return hex;
+    }
+    return '0000';
+}
+
+const enteredModes = new Set<AppMode>();
+
+function ensureNonNightOnFirstEntry(mode: 'play' | 'spectate' | 'lab') {
+    if (enteredModes.has(mode)) return;
+    enteredModes.add(mode);
+    if (styleParams.timeOfDay === 'night') {
+        applyMazeStyleHex(randomDaytimeStyleHex());
+    }
+}
+
+let styleParams: MazeStyleParams = mazeStyleFromHex(randomDaytimeStyleHex());
 let steps = 0;
 let elapsed = 0;
 let started = false;
@@ -1010,12 +1405,23 @@ let spectatePaused = false;
 
 const gameSettings: GameSettings = {
     shadows: true,
+    showFps: true,
     spectateSpeed: 1.5,
     spectateAutoStyle: true,
     defaultSize: 13,
     elevation: 50,
     bodyType: 'auto',
 };
+
+// 右上角 FPS 计数器（默认开启，可在设置中关闭）
+const fpsCounter = document.createElement('div');
+fpsCounter.id = 'fps-counter';
+fpsCounter.className = 'fps-counter is-good';
+fpsCounter.textContent = '-- FPS';
+fpsCounter.hidden = !gameSettings.showFps;
+document.body.appendChild(fpsCounter);
+let fpsFrames = 0;
+let fpsElapsed = 0;
 
 const wallBoxes: WallBox[] = [];
 
@@ -1174,6 +1580,209 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
     }
     for (const racer of spectateRacers) {
         racer.mover.walls = wallBoxes;
+    }
+}
+
+/**
+ * Renders the alternative showcase maze in Maze Lab mode with live corner rounding,
+ * sculpted corner cylinders/caps, segmented wall gaps, and optional glass opacity.
+ */
+function buildLabWalls(targetMaze: MazeData, config: MazeLabConfig) {
+    while (mazeEntity.children.length > 0) {
+        mazeEntity.children[0].destroy();
+    }
+    wallBoxes.length = 0;
+
+    const wallH = config.wallHeight;
+    const baseThick = config.wallThickness;
+    const isTransparent = config.wallOpacity < 0.99;
+
+    // Sync lab materials from current style theme + opacity setting.
+    // Use Color.WHITE for diffuse so diffuseMap (already tinted with wallColor) is never double-multiplied,
+    // keeping plain walls and graffiti walls 100% identical in base tone and opacity.
+    labWallMat.diffuse = Color.WHITE;
+    labWallMat.diffuseMap = wallTexture?.diffuse ?? null;
+    labWallMat.normalMap = wallTexture?.normal ?? null;
+    labWallMat.bumpiness = 0.6;
+    labWallMat.glossInvert = true;
+    labWallMat.gloss = styleParams.wallRoughness;
+    labWallMat.opacity = config.wallOpacity;
+    labWallMat.blendType = isTransparent ? BLEND_NORMAL : BLEND_NONE;
+    labWallMat.depthWrite = true;
+    labWallMat.update();
+
+    const capColor = new Color().fromString(styleParams.wallColor);
+    labCapMat.diffuse = new Color(
+        Math.min(1, capColor.r * 1.18 + 0.05),
+        Math.min(1, capColor.g * 1.18 + 0.05),
+        Math.min(1, capColor.b * 1.18 + 0.05),
+    );
+    labCapMat.gloss = 0.55;
+    labCapMat.opacity = config.wallOpacity;
+    labCapMat.blendType = isTransparent ? BLEND_NORMAL : BLEND_NONE;
+    labCapMat.depthWrite = true;
+    labCapMat.update();
+
+    const hasH = (x: number, y: number) =>
+        x >= 0 && x < targetMaze.width && y >= 0 && y <= targetMaze.height && targetMaze.horizontal.has(`${x},${y}`);
+    const hasV = (x: number, y: number) =>
+        x >= 0 && x <= targetMaze.width && y >= 0 && y < targetMaze.height && targetMaze.vertical.has(`${x},${y}`);
+
+    const cornerX = (vx: number) => worldX(vx, targetMaze.width) - CELL / 2;
+    const cornerZ = (vy: number) => worldZ(vy, targetMaze.height) - CELL / 2;
+    const hasPillars = config.cornerRadius > 0.02 || config.pillarScale > 1.02;
+    const graffitiRng = createHexRng(layoutHex, 0x6f2a);
+    const graffitiPool =
+        config.graffitiDensity > 0 ? ensureLabGraffitiMaterials(config.wallOpacity, isTransparent) : null;
+
+    const getPillarSpec = (vx: number, vy: number): { dia: number; h: number } | null => {
+        if (!hasPillars) return null;
+        const n = hasV(vx, vy - 1) ? 1 : 0;
+        const s = hasV(vx, vy) ? 1 : 0;
+        const w = hasH(vx - 1, vy) ? 1 : 0;
+        const e = hasH(vx, vy) ? 1 : 0;
+        const degree = n + s + w + e;
+        if (degree === 0) return null;
+
+        const isOuter = vx === 0 || vx === targetMaze.width || vy === 0 || vy === targetMaze.height;
+        const thick = isOuter ? Math.min(0.86, baseThick * 1.35) : baseThick;
+        const h = isOuter ? wallH * 1.08 : wallH;
+
+        const isCorner = (n || s) && (w || e);
+        const radiusBoost = isCorner
+            ? 1 + config.cornerRadius * 0.58
+            : degree === 1
+              ? 1 + config.cornerRadius * 0.16
+              : 1 + config.cornerRadius * 0.28;
+        const dia = thick * radiusBoost * config.pillarScale;
+        return { dia, h };
+    };
+
+    const addSeg = (
+        midX: number,
+        midZ: number,
+        alongZ: boolean,
+        thick: number,
+        height: number,
+        trimStart: number,
+        trimEnd: number,
+        allowGraffiti: boolean,
+    ) => {
+        // Trim each segment to stop cleanly at adjacent pillar surfaces so ends never pierce through.
+        const gapTrim = config.wallGap > 0 ? CELL * config.wallGap * 0.42 : 0;
+        const tStart = Math.max(trimStart, gapTrim);
+        const tEnd = Math.max(trimEnd, gapTrim);
+        const segLen = CELL - tStart - tEnd;
+        if (segLen <= 0.04) return;
+
+        const shift = (tStart - tEnd) / 2;
+        const cx = alongZ ? midX : midX + shift;
+        const cz = alongZ ? midZ + shift : midZ;
+        const sx = alongZ ? thick : segLen;
+        const sz = alongZ ? segLen : thick;
+
+        const bodyMat =
+            allowGraffiti && graffitiPool && graffitiRng() < config.graffitiDensity
+                ? graffitiPool[Math.floor(graffitiRng() * graffitiPool.length)]
+                : labWallMat;
+
+        const body = new Entity('lab_wall');
+        body.addComponent('render', {
+            type: 'box',
+            material: bodyMat,
+            castShadows: !isTransparent,
+            receiveShadows: true,
+        });
+        body.setLocalPosition(cx, height / 2, cz);
+        body.setLocalScale(sx, height, sz);
+        mazeEntity.addChild(body);
+
+        if (config.showCaps) {
+            const cap = new Entity('lab_wall_cap');
+            cap.addComponent('render', {
+                type: config.cornerRadius > 0.25 ? 'cylinder' : 'box',
+                material: labCapMat,
+                castShadows: !isTransparent,
+                receiveShadows: true,
+            });
+            if (config.cornerRadius > 0.25) {
+                const capDia = thick * 0.94;
+                cap.setLocalPosition(cx, height, cz);
+                cap.setLocalEulerAngles(alongZ ? 90 : 0, 0, alongZ ? 0 : 90);
+                cap.setLocalScale(capDia, segLen, capDia);
+            } else {
+                cap.setLocalPosition(cx, height + 0.04, cz);
+                cap.setLocalScale(sx, 0.08, sz);
+            }
+            mazeEntity.addChild(cap);
+        }
+    };
+
+    const trimFactor = config.wallGap > 0 ? 0.5 : 0.42;
+
+    // Interior & outer segments
+    for (let y = 0; y <= targetMaze.height; y++) {
+        const isOuter = y === 0 || y === targetMaze.height;
+        const thick = isOuter ? Math.min(0.86, baseThick * 1.35) : baseThick;
+        const h = isOuter ? wallH * 1.08 : wallH;
+        const cz = cornerZ(y);
+        for (let x = 0; x < targetMaze.width; x++) {
+            if (!hasH(x, y)) continue;
+            const cx = worldX(x, targetMaze.width);
+            const pL = getPillarSpec(x, y);
+            const pR = getPillarSpec(x + 1, y);
+            addSeg(cx, cz, false, thick, h, pL ? pL.dia * trimFactor : 0, pR ? pR.dia * trimFactor : 0, !isOuter);
+        }
+    }
+
+    for (let x = 0; x <= targetMaze.width; x++) {
+        const isOuter = x === 0 || x === targetMaze.width;
+        const thick = isOuter ? Math.min(0.86, baseThick * 1.35) : baseThick;
+        const h = isOuter ? wallH * 1.08 : wallH;
+        const cx = cornerX(x);
+        for (let y = 0; y < targetMaze.height; y++) {
+            if (!hasV(x, y)) continue;
+            const cz = worldZ(y, targetMaze.height);
+            const pT = getPillarSpec(x, y);
+            const pB = getPillarSpec(x, y + 1);
+            addSeg(cx, cz, true, thick, h, pT ? pT.dia * trimFactor : 0, pB ? pB.dia * trimFactor : 0, !isOuter);
+        }
+    }
+
+    // Sculpted rounded corner cylinders & optional dome caps at active grid vertices
+    if (hasPillars) {
+        for (let vy = 0; vy <= targetMaze.height; vy++) {
+            for (let vx = 0; vx <= targetMaze.width; vx++) {
+                const spec = getPillarSpec(vx, vy);
+                if (!spec) continue;
+                const { dia, h } = spec;
+
+                const pillar = new Entity('lab_corner_pillar');
+                pillar.addComponent('render', {
+                    type: 'cylinder',
+                    material: labWallMat,
+                    castShadows: !isTransparent,
+                    receiveShadows: true,
+                });
+                pillar.setLocalPosition(cornerX(vx), h / 2, cornerZ(vy));
+                pillar.setLocalScale(dia, h, dia);
+                mazeEntity.addChild(pillar);
+
+                if (config.showCaps) {
+                    const dome = new Entity('lab_corner_cap');
+                    dome.addComponent('render', {
+                        type: 'sphere',
+                        material: labCapMat,
+                        castShadows: !isTransparent,
+                        receiveShadows: true,
+                    });
+                    const capDia = Math.max(dia, baseThick * 1.06);
+                    dome.setLocalPosition(cornerX(vx), h, cornerZ(vy));
+                    dome.setLocalScale(capDia, capDia * (0.62 + config.cornerRadius * 0.38), capDia);
+                    mazeEntity.addChild(dome);
+                }
+            }
+        }
     }
 }
 
@@ -1733,6 +2342,39 @@ function setFirstPerson(enabled: boolean) {
     cameraRig.snap();
 }
 
+/**
+ * 根据当前风格同步两盏无阴影补光：
+ * - 天空补光：与太阳偏航相反、仰角较高，取天空色提亮后的冷色调，柔化背光面的死黑；
+ * - 地面反射光：自下而上、取地板色调，模拟漫反射并提亮角色下巴与墙脚。
+ * 夜晚整体压低强度并偏向月光蓝，保留手电筒与路灯的氛围。
+ */
+function applySoftFillLights(params: MazeStyleParams) {
+    const sky = new Color().fromString(params.skyColor);
+    const fillColor = new Color(
+        Math.min(1, sky.r * 0.55 + 0.45),
+        Math.min(1, sky.g * 0.55 + 0.45),
+        Math.min(1, sky.b * 0.55 + 0.5),
+    );
+    const fillIntensity = params.timeOfDay === 'night' ? 0.16 : params.timeOfDay === 'morning' ? 0.42 : 0.36;
+    skyFillEntity.setLocalEulerAngles(-58, params.sunRotation[1] + 180, 0);
+    if (skyFillEntity.light) {
+        skyFillEntity.light.color = params.timeOfDay === 'night' ? new Color(0.45, 0.56, 0.85) : fillColor;
+        skyFillEntity.light.intensity = fillIntensity;
+    }
+
+    const floor = new Color().fromString(params.floorColor);
+    const bounceIntensity = params.timeOfDay === 'night' ? 0.06 : params.timeOfDay === 'noon' ? 0.2 : 0.16;
+    bounceFillEntity.setLocalEulerAngles(165, params.sunRotation[1], 0);
+    if (bounceFillEntity.light) {
+        bounceFillEntity.light.color = new Color(
+            Math.min(1, floor.r * 0.6 + 0.4),
+            Math.min(1, floor.g * 0.6 + 0.35),
+            Math.min(1, floor.b * 0.6 + 0.3),
+        );
+        bounceFillEntity.light.intensity = bounceIntensity;
+    }
+}
+
 function applyMazeStyleHex(rawHex: string): boolean {
     const normalized = normalizeHex(rawHex);
     if (!normalized) return false;
@@ -1740,26 +2382,33 @@ function applyMazeStyleHex(rawHex: string): boolean {
     const params = mazeStyleFromHex(normalized);
     styleParams = params;
 
-    wallTexture?.destroy();
+    destroyTextureSet(wallTexture);
     wallTexture = createWallTexture(graphicsDevice, params);
     wallMaterial.diffuse = Color.WHITE;
-    wallMaterial.diffuseMap = wallTexture;
+    wallMaterial.diffuseMap = wallTexture.diffuse;
+    wallMaterial.normalMap = wallTexture.normal;
+    wallMaterial.bumpiness = 0.65;
     wallMaterial.glossInvert = true;
     wallMaterial.gloss = params.wallRoughness;
     wallMaterial.update();
 
-    outerWallTexture?.destroy();
+    destroyTextureSet(outerWallTexture);
     outerWallTexture = createOuterWallTexture(graphicsDevice, params);
     outerWallMaterial.diffuse = Color.WHITE;
-    outerWallMaterial.diffuseMap = outerWallTexture;
+    outerWallMaterial.diffuseMap = outerWallTexture.diffuse;
+    outerWallMaterial.normalMap = outerWallTexture.normal;
+    outerWallMaterial.bumpiness = 0.8;
     outerWallMaterial.glossInvert = true;
     outerWallMaterial.gloss = Math.min(0.96, params.wallRoughness + 0.04);
     outerWallMaterial.update();
 
-    floorTexture?.destroy();
+    destroyTextureSet(floorTexture);
     floorTexture = createFloorTexture(graphicsDevice, params);
     floorMaterial.diffuse = Color.WHITE;
-    floorMaterial.diffuseMap = floorTexture;
+    floorMaterial.diffuseMap = floorTexture.diffuse;
+    floorMaterial.normalMap = floorTexture.normal;
+    floorMaterial.normalMapTiling = new Vec2(size, size);
+    floorMaterial.bumpiness = 0.55;
     floorMaterial.diffuseMapTiling = new Vec2(size, size);
     floorMaterial.glossInvert = true;
     floorMaterial.gloss = params.floorRoughness;
@@ -1789,17 +2438,27 @@ function applyMazeStyleHex(rawHex: string): boolean {
     sunVisual.enabled = !isNight;
     moonVisual.enabled = isNight;
     starsRoot.enabled = isNight;
+    updateCloudAppearance(params.timeOfDay);
+    applySoftFillLights(params);
+    mazeProps.setTimeOfDay(params.timeOfDay);
     if (!isNight) {
         const isMorning = params.timeOfDay === 'morning';
         sunCoreMat.emissive = new Color().fromString(isMorning ? '#ffd085' : '#fffbe6');
         sunCoreMat.update();
+        sunInnerGlowMat.emissive = new Color().fromString(isMorning ? '#ffba52' : '#ffefad');
+        sunInnerGlowMat.update();
         sunHaloMat.emissive = new Color().fromString(isMorning ? '#ff984d' : '#ffe399');
         sunHaloMat.update();
+        sunRayMat.emissive = new Color().fromString(isMorning ? '#ffd478' : '#fff2bd');
+        sunRayMat.update();
     }
 
     for (const racer of spectateRacers) {
         racer.character?.setFlashlight(params.flashlightEnabled, params.flashlightColor, params.flashlightIntensity);
         racer.paintTrail.setPalette(racer.params.shirtColor, params.wallColor);
+    }
+    if (appMode === 'lab') {
+        buildLabWalls(maze, labConfig);
     }
     hud.setMazeStyle(params.hex, describeMazeStyle(params));
     return true;
@@ -2323,9 +2982,19 @@ function newGame(cells: number, nextLayoutHex = randomHex()) {
     const goalPos = new Vec3(worldX(size - 1, size), 0, worldZ(size - 1, size));
     floorEntity.setLocalScale(size * CELL + OUTER_WALL_THICKNESS * 2, 0.4, size * CELL + OUTER_WALL_THICKNESS * 2);
     floorMaterial.diffuseMapTiling = new Vec2(size, size);
+    floorMaterial.normalMapTiling = new Vec2(size, size);
     floorMaterial.update();
     startPadEntity.setPosition(worldX(0, size), 0.02, worldZ(0, size));
     goalEntity.setPosition(goalPos);
+    mazeProps.build(maze, layoutHex, {
+        cellSize: CELL,
+        wallThickness: WALL_THICKNESS,
+        cellToWorld: (cx, cy) => ({ x: worldX(cx, size), z: worldZ(cy, size) }),
+    });
+    mover.propColliders = mazeProps.colliders;
+    for (const racer of spectateRacers) {
+        racer.mover.propColliders = mazeProps.colliders;
+    }
     goalPulse.resetFlag();
     setGoalWonVisual(false);
     for (const racer of spectateRacers) {
@@ -2372,6 +3041,7 @@ function setGameEntitiesVisible(visible: boolean) {
     goalEntity.enabled = visible;
     paintTrailsRoot.enabled = visible;
     hoverIndicatorRoot.enabled = visible;
+    mazeProps.root.enabled = visible;
 }
 
 const spectateLineup = new SpectateLineup(app, graphicsDevice, cameraEntity, {
@@ -2380,9 +3050,60 @@ const spectateLineup = new SpectateLineup(app, graphicsDevice, cameraEntity, {
     onBack: () => enterMenu(),
 });
 
+const mazeLabPanel = new MazeLabPanel(labConfig, {
+    onChange: (next, needsRegenerate) => {
+        labConfig = next;
+        if (needsRegenerate) {
+            size = labConfig.size;
+            maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
+            floorEntity.setLocalScale(size * CELL + 1.4, 0.4, size * CELL + 1.4);
+            floorMaterial.diffuseMapTiling = new Vec2(size, size);
+            floorMaterial.update();
+            labDistance = Math.max(labDistance, size * 1.45);
+        }
+        buildLabWalls(maze, labConfig);
+    },
+    onRandomLayout: () => {
+        layoutHex = randomHex();
+        size = labConfig.size;
+        maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
+        mazeLabPanel.setSeeds(layoutHex, styleParams.hex);
+        buildLabWalls(maze, labConfig);
+    },
+    onLayoutHexChange: (hex: string) => {
+        layoutHex = hex;
+        size = labConfig.size;
+        maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
+        mazeLabPanel.setSeeds(layoutHex, styleParams.hex);
+        buildLabWalls(maze, labConfig);
+    },
+    onRandomStyle: () => {
+        applyMazeStyleHex(randomHex());
+        mazeLabPanel.setSeeds(layoutHex, styleParams.hex);
+    },
+    onStyleHexChange: (hex: string) => {
+        applyMazeStyleHex(hex);
+        mazeLabPanel.setSeeds(layoutHex, styleParams.hex);
+    },
+    onViewAngle: (angle: LabViewAngle) => {
+        if (angle === 'overview') {
+            labPitch = 78;
+            labDistance = size * 2.25;
+        } else if (angle === 'isometric') {
+            labPitch = 40;
+            labDistance = size * 2.15;
+        } else {
+            labPitch = 16;
+            labDistance = size * 1.45;
+        }
+    },
+    onBackToMenu: () => enterMenu(),
+});
+
 const startScene = new StartScene(app, cameraEntity, {
     onSelectPlay: () => startGameMode('play'),
     onSelectSpectate: () => openSpectateLineup(),
+    onSelectLab: () => enterLabMode(),
     onOpenSettings: () => {
         startScene.setSettingsOpen(true);
         settingsModal.open();
@@ -2396,6 +3117,7 @@ const settingsModal = new SettingsModal(gameSettings, {
         if (sunEntity.light) {
             sunEntity.light.castShadows = gameSettings.shadows;
         }
+        fpsCounter.hidden = !gameSettings.showFps;
         cameraRig.elevation = gameSettings.elevation;
         hud.setSpectateSpeed(gameSettings.spectateSpeed);
         hud.setSpectateAutoStyle(gameSettings.spectateAutoStyle);
@@ -2414,6 +3136,7 @@ function enterMenu() {
     appMode = 'menu';
     benchmarkModal.close();
     spectateLineup.close();
+    mazeLabPanel.setVisible(false);
     diceOverlay.setVisible(false);
     stopAllRacers();
     for (const racer of spectateRacers) {
@@ -2459,6 +3182,7 @@ function openSpectateLineup() {
     cancelMazeIntro();
     appMode = 'lineup';
     startScene.setActive(false);
+    mazeLabPanel.setVisible(false);
     setGameEntitiesVisible(false);
     playerEntity.enabled = false;
     mover.enabled = false;
@@ -2466,6 +3190,47 @@ function openSpectateLineup() {
     hud.setVisible(false);
     diceOverlay.setVisible(false);
     spectateLineup.open();
+}
+
+function enterLabMode() {
+    cancelMazeIntro();
+    stopAllRacers();
+    appMode = 'lab';
+    ensureNonNightOnFirstEntry('lab');
+    spectateLineup.close();
+    startScene.setActive(false);
+    diceOverlay.setVisible(false);
+    hud.setVisible(false);
+    if (cameraRig.firstPerson) setFirstPerson(false);
+    cameraRig.enabled = false;
+    mover.clearInputs();
+    mover.enabled = false;
+    playerEntity.enabled = false;
+
+    mazeEntity.enabled = true;
+    floorEntity.enabled = true;
+    groundEntity.enabled = true;
+    startPadEntity.enabled = false;
+    goalEntity.enabled = false;
+    paintTrailsRoot.enabled = false;
+    hoverIndicatorRoot.enabled = false;
+    mazeProps.root.enabled = false;
+
+    labConfig = mazeLabPanel.getConfig();
+    size = labConfig.size;
+    maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
+    floorEntity.setLocalScale(size * CELL + 1.4, 0.4, size * CELL + 1.4);
+    floorMaterial.diffuseMapTiling = new Vec2(size, size);
+    floorMaterial.update();
+    buildLabWalls(maze, labConfig);
+
+    labYaw = 34;
+    labPitch = 40;
+    labDistance = size * 2.15;
+    app.scene.fog.start = 85;
+    app.scene.fog.end = 260;
+    mazeLabPanel.setSeeds(layoutHex, styleParams.hex);
+    mazeLabPanel.setVisible(true);
 }
 
 function startSpectateWithLineup(approved: ApprovedRacerEntry[]) {
@@ -2487,6 +3252,7 @@ function startSpectateWithLineup(approved: ApprovedRacerEntry[]) {
 
 function startGameMode(nextMode: 'play' | 'spectate') {
     appMode = nextMode;
+    ensureNonNightOnFirstEntry(nextMode);
     spectateCleared = 0;
     spectateLineup.close();
     startScene.setActive(false);
@@ -2537,7 +3303,7 @@ window.addEventListener('keydown', (event) => {
         return;
     }
 
-    if (appMode === 'menu') return;
+    if (appMode === 'menu' || appMode === 'lab') return;
 
     if (event.code === 'KeyR') {
         if (!event.repeat) newGame(size);
@@ -2602,16 +3368,116 @@ const endMiddleDrag = () => {
 window.addEventListener('pointerup', endMiddleDrag);
 window.addEventListener('pointercancel', endMiddleDrag);
 
+// Free left-drag orbit & wheel zoom in Maze Lab showcase mode
+const gameCanvas = app.graphicsDevice.canvas;
+gameCanvas.addEventListener('pointerdown', (event) => {
+    if (appMode !== 'lab' || event.button !== 0) return;
+    labDragging = true;
+    gameCanvas.style.cursor = 'grabbing';
+});
+window.addEventListener('pointermove', (event) => {
+    if (!labDragging || appMode !== 'lab') return;
+    labYaw -= event.movementX * 0.35;
+    labPitch = Math.min(82, Math.max(10, labPitch + event.movementY * 0.28));
+});
+const endLabDrag = () => {
+    if (!labDragging) return;
+    labDragging = false;
+    gameCanvas.style.cursor = '';
+};
+window.addEventListener('pointerup', endLabDrag);
+window.addEventListener('pointercancel', endLabDrag);
+gameCanvas.addEventListener(
+    'wheel',
+    (event) => {
+        if (appMode !== 'lab') return;
+        event.preventDefault();
+        labDistance = Math.min(68, Math.max(8, labDistance + event.deltaY * 0.025));
+    },
+    { passive: false },
+);
+
 app.on('update', (dt: number) => {
+    // 统计并刷新右上角 FPS 显示（约每 0.35 秒更新一次以防数字闪烁）
+    if (gameSettings.showFps) {
+        fpsFrames++;
+        fpsElapsed += dt;
+        if (fpsElapsed >= 0.35) {
+            const fps = Math.round(fpsFrames / fpsElapsed);
+            fpsCounter.textContent = `${fps} FPS`;
+            fpsCounter.classList.toggle('is-good', fps >= 50);
+            fpsCounter.classList.toggle('is-warn', fps >= 30 && fps < 50);
+            fpsCounter.classList.toggle('is-low', fps < 30);
+            fpsFrames = 0;
+            fpsElapsed = 0;
+        }
+    }
+
+    // Animate beautified Sun / Moon & twinkling night stars in all scenes
+    celestialTime += dt;
+    if (sunVisual.enabled) {
+        sunRaysInner.rotateLocal(0, 6 * dt, 0);
+        sunRaysOuter.rotateLocal(0, -4 * dt, 0);
+        const pulse = 1 + Math.sin(celestialTime * 1.4) * 0.035;
+        sunInnerGlow.setLocalScale(16.2 * pulse, 16.2 * pulse, 16.2 * pulse);
+    }
+    if (moonVisual.enabled) {
+        moonCore.rotateLocal(0, 3 * dt, 0);
+        moonOrbitA.rotateLocal(0, 9 * dt, 0);
+        moonOrbitB.rotateLocal(0, -6.5 * dt, 0);
+    }
+    if (starsRoot.enabled) {
+        for (const star of twinkleStars) {
+            const tw = 0.72 + Math.sin(celestialTime * star.speed + star.phase) * 0.32;
+            const s = star.baseScale * tw;
+            star.entity.setLocalScale(s, s, s);
+        }
+    }
+    // 驱动天空云朵缓慢水平飘动与轻微起伏
+    mazeProps.update(dt);
+    for (const cloud of skyClouds) {
+        cloud.x += cloud.speed * dt;
+        if (cloud.x > CLOUD_MAX_X) {
+            cloud.x = CLOUD_MIN_X;
+        }
+        cloud.y = cloud.baseY + Math.sin(celestialTime * 0.25 + cloud.bobPhase) * 0.45;
+        cloud.entity.setLocalPosition(cloud.x, cloud.y, cloud.z);
+    }
+
     if (appMode === 'menu') {
         startScene.update(dt);
         if (characterRig) {
             const target = startScene.hoveredAction;
             const targetYaw =
-                target === 'play' ? -154 : target === 'spectate' ? 154 : target === 'settings' ? 106 : 180;
+                target === 'play'
+                    ? -142
+                    : target === 'spectate'
+                      ? 180
+                      : target === 'lab'
+                        ? 142
+                        : target === 'settings'
+                          ? 102
+                          : 180;
             characterRig.faceYaw(targetYaw, dt, 7.5);
             characterRig.animate(dt, { moving: false, speedMultiplier: 1, won: false });
         }
+        return;
+    }
+
+    if (appMode === 'lab') {
+        labTime += dt;
+        if (labConfig.autoOrbit && !labDragging) {
+            labYaw = (labYaw + dt * 11) % 360;
+        }
+        const yawRad = (labYaw * Math.PI) / 180;
+        const pitchRad = (labPitch * Math.PI) / 180;
+        const horiz = Math.cos(pitchRad) * labDistance;
+        cameraEntity.setPosition(
+            Math.sin(yawRad) * horiz,
+            Math.max(1.2, Math.sin(pitchRad) * labDistance + 0.6),
+            Math.cos(yawRad) * horiz,
+        );
+        cameraEntity.lookAt(0, labConfig.wallHeight * 0.35 + Math.sin(labTime * 0.6) * 0.04, 0);
         return;
     }
 

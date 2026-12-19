@@ -1,16 +1,16 @@
-/** Normalizes a 4-digit HEX string (optional leading `#`) into uppercase `0000`-`FFFF`, or returns null if invalid. */
+/** 将 4 位 HEX 字符串（允许前导 `#`）规范化为大写 `0000`-`FFFF`；非法则返回 `null`。 */
 export function normalizeHex(raw: string): string | null {
     const cleaned = raw.trim().replace(/^#/, '').toUpperCase();
     return /^[0-9A-F]{4}$/.test(cleaned) ? cleaned : null;
 }
 
-/** Generates a random 4-digit uppercase HEX seed (`0000`-`FFFF`). */
+/** 生成随机的 4 位大写 HEX 种子（`0000`-`FFFF`）。 */
 export function randomHex(random: () => number = Math.random): string {
     const value = Math.floor(random() * 0x10000) & 0xffff;
     return value.toString(16).toUpperCase().padStart(4, '0');
 }
 
-/** Creates a deterministic PRNG from a 4-digit HEX seed with avalanche mixing. */
+/** 基于 4 位 HEX 种子与盐值创建确定性伪随机数生成器（含雪崩混合初始化 + Mulberry32 步进）。 */
 export function createHexRng(hex: string, salt = 0): () => number {
     const n = (parseInt(hex, 16) ^ salt) >>> 0;
     let state = (n ^ 0x9e3779b9) >>> 0;

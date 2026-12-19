@@ -39,7 +39,7 @@
 
             <pc-scene ambient-light="#46587a" fog="linear" fog-start="85" fog-end="210" fog-color="#0d1220">
                 <pc-entity name="camera">
-                    <pc-camera clear-color="#0d1220" fov="50" far-clip="400"></pc-camera>
+                    <pc-camera clear-color="#0d1220" fov="50" far-clip="400" tonemap="neutral"></pc-camera>
                 </pc-entity>
 
                 <pc-entity name="sun" rotation="50 35 0">
@@ -52,7 +52,18 @@
                         shadow-resolution="2048"
                         shadow-bias="0.35"
                         normal-offset-bias="0.7"
+                        shadow-type="pcf5-32f"
                     ></pc-light>
+                </pc-entity>
+
+                <!-- 天空补光：与太阳反向的柔和冷色调光，提亮背光面（无阴影） -->
+                <pc-entity name="sky-fill" rotation="-55 215 0">
+                    <pc-light type="directional" color="#9fb8e0" intensity="0.38" cast-shadows="false"></pc-light>
+                </pc-entity>
+
+                <!-- 地面反射光：自下而上的微弱暖色光，模拟地面漫反射 -->
+                <pc-entity name="bounce-fill" rotation="165 30 0">
+                    <pc-light type="directional" color="#c9a98a" intensity="0.16" cast-shadows="false"></pc-light>
                 </pc-entity>
 
                 <!-- Maze walls are generated in src/main.ts -->

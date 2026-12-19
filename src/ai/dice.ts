@@ -33,7 +33,7 @@ function turnHeading(heading: CardinalDirection, step: number): CardinalDirectio
     return CARDINALS[(CARDINALS.indexOf(heading) + step + 4) % 4];
 }
 
-/** Finds the first step along the shortest path from (x, y) to the maze goal via BFS. */
+/** 通过 BFS 查找从 (x, y) 通往迷宫终点的最短路径第一步方向。 */
 export function findOptimalNextDirection(maze: MazeData, x: number, y: number): CardinalDirection | null {
     const goalX = maze.width - 1;
     const goalY = maze.height - 1;
@@ -75,7 +75,7 @@ export function findOptimalNextDirection(maze: MazeData, x: number, y: number): 
     return null;
 }
 
-/** Precomputes shortest-path step distances from every cell to the goal (width - 1, height - 1). */
+/** 预计算迷宫中每个格子到终点 (width - 1, height - 1) 的最短步数距离表。 */
 export function computeGoalDistanceMap(maze: MazeData): Int32Array {
     const total = maze.width * maze.height;
     const dist = new Int32Array(total).fill(-1);
@@ -107,13 +107,13 @@ export function computeGoalDistanceMap(maze: MazeData): Int32Array {
     return dist;
 }
 
-/** Collects 2 or 3 open branch options at the current junction (or 0-1 in a dead-end/corridor). */
+/** 收集当前路口 2~3 个开放岔路方向（直道或死胡同情况下返回 0~1 个）。 */
 export function getDiceOptions(maze: MazeData, x: number, y: number, facingDeg: number): CardinalDirection[] {
     const heading = degToHeading(facingDeg);
     const candidates: CardinalDirection[] = [heading, turnHeading(heading, -1), turnHeading(heading, 1)];
     const open = candidates.filter((dir) => canMove(maze, x, y, dir));
 
-    // Include behind only if fewer than 2 forward/side branches are open.
+    // 仅当正前方与左右两侧合计开放方向不足 2 个时，才把身后方向纳入候选。
     if (open.length < 2) {
         const back = turnHeading(heading, 2);
         if (canMove(maze, x, y, back)) {
@@ -123,7 +123,7 @@ export function getDiceOptions(maze: MazeData, x: number, y: number, facingDeg: 
     return open;
 }
 
-/** Stateful luck-growing dice roller (49.9% base, +2%~3% per unique junction, capped at 70%). */
+/** 带幸运成长机制的骰子投掷器（基础命中率 49.9%，每到新岔路口 +2%~3%，上限 70%）。 */
 export class DiceRoller {
     private luck = BASE_DICE_LUCK;
     private readonly rolledCells = new Set<string>();

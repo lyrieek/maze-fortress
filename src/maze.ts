@@ -14,32 +14,32 @@ export interface MazeWallSegment {
 }
 
 export interface MazeOptimizationStep {
-    /** Interior wall added to block a shorter route. */
+    /** 为阻断较短路径而新增的内墙。 */
     added: MazeWallSegment;
-    /** Optional interior wall removed to reconnect a bridge cut (swap). */
+    /** 交换桥边时为恢复连通而移除的内墙（可选）。 */
     removed?: MazeWallSegment;
-    /** Shortest path length before applying this step. */
+    /** 应用本步优化前的最短路径步数。 */
     beforeSteps: number;
-    /** Shortest path length after applying this step. */
+    /** 应用本步优化后的最短路径步数。 */
     afterSteps: number;
 }
 
 export interface MazeData {
     width: number;
     height: number;
-    /** Horizontal wall segment above cell (x, y); y ranges 0..height. Keys are `${x},${y}`. */
+    /** 格子 (x, y) 上方的横墙集合，y 取值 `0..height`，键格式为 `${x},${y}`。 */
     horizontal: Set<string>;
-    /** Vertical wall segment left of cell (x, y); x ranges 0..width. Keys are `${x},${y}`. */
+    /** 格子 (x, y) 左侧的竖墙集合，x 取值 `0..width`，键格式为 `${x},${y}`。 */
     vertical: Set<string>;
-    /** Shortest path length in steps from (0, 0) to (width - 1, height - 1). */
+    /** 从起点 (0, 0) 到终点 (width - 1, height - 1) 的最短路径步数。 */
     solutionSteps: number;
-    /** Ordered post-processing wall edits that lengthened the shortest path. */
+    /** 用于拉长最短路径的内墙修改步骤记录（按执行顺序排列）。 */
     optimizationSteps?: MazeOptimizationStep[];
 }
 
 const key = (x: number, y: number) => `${x},${y}`;
 
-/** Whether a move from cell (x, y) in `dir` is inside the maze and not blocked by a wall. */
+/** 判断从格子 (x, y) 沿方向 `dir` 移动是否越界或被墙阻挡。 */
 export function canMove(maze: MazeData, x: number, y: number, dir: Direction): boolean {
     const { dx, dy } = DIRECTION_DELTAS[dir];
     const nx = x + dx;
@@ -81,8 +81,8 @@ function shortestSteps(maze: MazeData): number {
 }
 
 /**
- * Find the shortest cell path from (startX, startY) to (goalX, goalY) using BFS.
- * Returns an array of cells starting after the start cell and ending at the goal cell.
+ * 使用广度优先搜索（BFS）计算从 (startX, startY) 到 (goalX, goalY) 的最短路径。
+ * 返回的数组不包含起点，最后一个元素为终点。
  */
 export function findShortestPath(
     maze: MazeData,
@@ -152,6 +152,7 @@ function edgeWallId(edge: WallEdge): string {
     return `${edge.isVertical ? 'v' : 'h'}:${edge.wx},${edge.wy}`;
 }
 
+/** 将迷宫的墙体状态预编码为每个格子的 4 位连通掩码（N/S/E/W），加速后续反复 BFS。 */
 function buildOpenMask(maze: MazeData): Uint8Array {
     const { width, height } = maze;
     const mask = new Uint8Array(width * height);
@@ -169,6 +170,10 @@ function buildOpenMask(maze: MazeData): Uint8Array {
     return mask;
 }
 
+/**
+ * 基于连通掩码执行零堆分配 BFS，填充从 `source` 出发的最短距离数组 `dist`（可选填充前驱 `prev`）。
+ * 返回从 `source` 可达的格子总数，用于快速判断全图是否仍然连通。
+ */
 function bfsDistances(
     mask: Uint8Array,
     width: number,
@@ -224,7 +229,7 @@ function bfsDistances(
         }
     }
 
-    // `height` is kept in signature for clarity with width-based indexing.
+    // 保留 `height` 参数以与基于 width 的一维索引签名保持一致。
     void height;
     return tail;
 }
@@ -248,14 +253,13 @@ function toggleMazeWall(maze: MazeData, edge: WallEdge, addWall: boolean): void 
 }
 
 /**
- * Post-process a connected maze by adding/removing up to `maxWallEdits` interior walls
- * to lengthen the shortest path from (0, 0) to (width - 1, height - 1) while keeping
- * every cell reachable.
+ * 对已连通迷宫做后处理优化：在不超过 `maxWallEdits` 次内墙修改的前提下，
+ * 尽量拉长起点 (0, 0) 到终点 (width - 1, height - 1) 的最短路径，同时保持全图每个格子可达。
  *
- * Each iteration evaluates edges along the current shortest path:
- * - Closing a non-bridge edge (cost 1) forces a detour around an existing loop.
- * - Swapping a bridge edge with another interior wall across the cut (cost 2)
- *   reroutes the unique crossing to a longer path.
+ * 每轮贪心评估当前最短路径上的每条边：
+ * - 闭合非桥边（代价 1）：若全图仍连通且最短路变长，按单位代价收益比较。
+ * - 交换桥边（代价 2）：闭合桥边后图被分成起点分量与终点分量，再以 O(W×H) 枚举跨割内墙，
+ *   计算 `dStart + 1 + dGoal`，选出能把唯一通道改道至最远路径的拆墙方案。
  */
 export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 10): number {
     if (maxWallEdits <= 0 || maze.width * maze.height <= 1) return 0;
@@ -280,7 +284,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
         const currentSteps = dist[goal];
         if (currentSteps === -1) break;
 
-        // Reconstruct current shortest path edges.
+        // 回溯还原当前最短路径上的所有边。
         const pathEdges: WallEdge[] = [];
         for (let cur = goal; cur !== 0; cur = prev[cur]) {
             pathEdges.push(edgeBetween(width, prev[cur], cur));
@@ -295,7 +299,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
             const closeId = edgeWallId(edge);
             if (edited.has(closeId)) continue;
 
-            // Temporarily close this passage.
+            // 临时闭合该通道进行试探。
             mask[edge.u] &= ~edge.bitU;
             mask[edge.v] &= ~edge.bitV;
 
@@ -303,7 +307,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
             const newDist = dist[goal];
 
             if (newDist !== -1) {
-                // Non-bridge relative to start/goal: only accept if the whole maze stays connected.
+                // 对起终点而言是非桥边：仅在全图依然连通且最短路严格变长时接受。
                 if (visitedCount === total && newDist > currentSteps) {
                     const gain = newDist - currentSteps;
                     if (
@@ -318,13 +322,13 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
                     }
                 }
             } else if (remaining >= 2) {
-                // Bridge separating start component (dist >= 0) from goal component (dist === -1).
+                // 桥边将图分割为起点分量（dist >= 0）与终点分量（dist === -1），从终点再做一次 BFS。
                 bfsDistances(mask, width, height, goal, distGoal, queue);
 
                 let swapSteps = currentSteps;
                 let swapEdge: WallEdge | null = null;
 
-                // Evaluate every interior wall crossing the cut in O(W * H).
+                // 以 O(W * H) 扫描所有跨割的内墙，评估“关桥边 + 开此墙”的新最短路长度。
                 for (let y = 0; y < height; y++) {
                     const row = y * width;
                     for (let x = 0; x < width; x++) {
@@ -332,7 +336,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
                         const bits = mask[idx];
                         const inStart = dist[idx] !== -1;
 
-                        // East interior wall.
+                        // 东侧内墙。
                         if (x + 1 < width && (bits & DIR_E) === 0) {
                             const nIdx = idx + 1;
                             if (inStart !== (dist[nIdx] !== -1)) {
@@ -362,7 +366,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
                             }
                         }
 
-                        // South interior wall.
+                        // 南侧内墙。
                         if (y + 1 < height && (bits & DIR_S) === 0) {
                             const nIdx = idx + width;
                             if (inStart !== (dist[nIdx] !== -1)) {
@@ -409,7 +413,7 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
                 }
             }
 
-            // Restore passage before testing the next candidate.
+            // 恢复该通道，继续评估下一条候选边。
             mask[edge.u] |= edge.bitU;
             mask[edge.v] |= edge.bitV;
         }
@@ -445,10 +449,8 @@ export function optimizeMazeLongestShortestPath(maze: MazeData, maxWallEdits = 1
 }
 
 /**
- * Generate a maze with the recursive-backtracker algorithm, then optionally braid a small
- * fraction of dead-ends so the maze has loops and alternate routes instead of a single path.
- * Finally, apply a small post-processing pass (at most `maxWallEdits` interior wall edits)
- * to lengthen the shortest path while preserving full connectivity.
+ * 使用递归回溯算法生成连通迷宫，随后按 `braidRatio` 概率打通部分死胡同以形成环路和多条备选路径；
+ * 最后执行最短路拉长优化（最多修改 `maxWallEdits` 面内墙），在保持全图连通的前提下提升难度。
  */
 export function generateMaze(
     width: number,
@@ -498,7 +500,7 @@ export function generateMaze(
 
     const maze: MazeData = { width, height, horizontal, vertical, solutionSteps: 0 };
 
-    // Open a portion of dead-ends to create loops and multiple routes.
+    // 编织处理：打通部分死胡同，形成环路与多条备选路线。
     if (braidRatio > 0) {
         const dirs = Object.keys(DIRECTION_DELTAS) as Direction[];
         for (let y = 0; y < height; y++) {

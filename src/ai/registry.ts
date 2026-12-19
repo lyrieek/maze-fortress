@@ -48,7 +48,7 @@ export function onActiveMazeAIChange(listener: (bot: MazeAIController) => void):
     return () => listeners.delete(listener);
 }
 
-/** Exposes `window.mazeAI` for runtime registration, switching, and benchmarking of custom AI bots. */
+/** 暴露 `window.mazeAI` 全局对象，支持在浏览器控制台动态注册、切换与评测自定义 AI。 */
 export function exposeMazeAIRegistry(): MazeAIRegistryAPI {
     const api: MazeAIRegistryAPI = {
         register: (bot) => registerMazeAI(bot),

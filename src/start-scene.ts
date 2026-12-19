@@ -16,19 +16,18 @@ import {
     Vec3,
 } from 'playcanvas';
 
-export type StartAction = 'play' | 'spectate' | 'settings';
+export type StartAction = 'play' | 'spectate' | 'lab' | 'settings';
 
 export interface StartSceneCallbacks {
     onSelectPlay: () => void;
     onSelectSpectate: () => void;
+    onSelectLab: () => void;
     onOpenSettings: () => void;
 }
 
 interface InteractiveTarget {
     id: StartAction;
     box: BoundingBox;
-    labelAnchor?: Vec3;
-    labelEl?: HTMLButtonElement;
 }
 
 function createPlaqueTexture(
@@ -187,10 +186,84 @@ interface DoorRig {
 }
 
 /**
+ * Creates a crisp metallic-bordered 3D label texture painted directly onto the settings toolbox.
+ */
+function createToolboxLabelTexture(device: GraphicsDevice, title: string, subtitle: string): Texture {
+    const width = 512;
+    const height = 220;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+
+    // Deep enamelled plaque background matching the red/gold toolbox
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, '#3a1816');
+    bg.addColorStop(1, '#1f0d0d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle brushed highlight
+    const sheen = ctx.createLinearGradient(0, 0, width, height);
+    sheen.addColorStop(0, 'rgba(255, 224, 150, 0.14)');
+    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.25)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
+
+    // Brass border
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+
+    // Corner rivets
+    ctx.fillStyle = '#ffe59c';
+    for (const [rx, ry] of [
+        [28, 28],
+        [width - 28, 28],
+        [28, height - 28],
+        [width - 28, height - 28],
+    ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Crisp title
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#fff9e6';
+    ctx.font = '800 84px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
+    ctx.fillText(title, width / 2, height * 0.44);
+
+    // Subtitle
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '600 32px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
+    ctx.fillText(subtitle, width / 2, height * 0.79);
+
+    const texture = new Texture(device, {
+        width,
+        height,
+        format: PIXELFORMAT_RGBA8,
+        mipmaps: true,
+        minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+        magFilter: FILTER_LINEAR,
+        addressU: ADDRESS_CLAMP_TO_EDGE,
+        addressV: ADDRESS_CLAMP_TO_EDGE,
+    });
+    texture.setSource(canvas);
+    return texture;
+}
+
+/**
  * 3D Start Page built in PlayCanvas:
- * - Two 3D fortress doors ("我来闯关" & "观战") that swing open when clicked/pushed
- * - One 3D toolbox ("设置") whose lid pops open when hovered/clicked
- * - Projected 3D-tracked HTML labels & title header
+ * - Three 3D fortress doors ("我来闯关", "观战", "迷宫实验室") that swing open when clicked/pushed
+ * - One 3D toolbox ("设置") with painted 3D labels directly on the box (no DOM label pills)
  */
 export class StartScene {
     readonly root = new Entity('start_scene_root');
@@ -204,14 +277,16 @@ export class StartScene {
 
     private readonly playDoor: DoorRig;
     private readonly spectateDoor: DoorRig;
+    private readonly labDoor: DoorRig;
     private readonly toolboxLidPivot: Entity;
     private readonly toolboxAccentMat: StandardMaterial;
+    private readonly toolboxLabelMat: StandardMaterial;
     private readonly torches: Entity[] = [];
     private readonly torchLights: Entity[] = [];
 
     private active = false;
     private hovered: StartAction | null = null;
-    private transitioning: { action: 'play' | 'spectate'; elapsed: number; duration: number } | null = null;
+    private transitioning: { action: 'play' | 'spectate' | 'lab'; elapsed: number; duration: number } | null = null;
     private settingsOpen = false;
     private time = 0;
     private pointerNormX = 0;
@@ -220,10 +295,10 @@ export class StartScene {
 
     private readonly ray = new Ray();
     private readonly tmpVec = new Vec3();
-    private readonly baseCamPos = new Vec3(0.45, 3.05, 8.7);
-    private readonly baseCamLook = new Vec3(0.45, 1.35, -0.6);
-    private readonly currentCamPos = new Vec3(0.45, 3.05, 8.7);
-    private readonly currentCamLook = new Vec3(0.45, 1.35, -0.6);
+    private readonly baseCamPos = new Vec3(0.35, 3.25, 10.6);
+    private readonly baseCamLook = new Vec3(0.35, 1.45, -0.7);
+    private readonly currentCamPos = new Vec3(0.35, 3.25, 10.6);
+    private readonly currentCamLook = new Vec3(0.35, 1.45, -0.7);
 
     constructor(app: AppBase, cameraEntity: Entity, callbacks: StartSceneCallbacks) {
         this.app = app;
@@ -248,23 +323,24 @@ export class StartScene {
             emissiveIntensity: 2.2,
         });
 
-        // Courtyard floor & steps
-        addBox(this.root, 'courtyard_floor', [0.5, -0.25, 1.4], [14.5, 0.5, 9.2], stoneDark);
-        addBox(this.root, 'courtyard_inlay', [0.5, 0.01, 1.1], [11.2, 0.04, 5.8], stoneMid);
+        // Courtyard floor & steps (expanded for 3 doors + front-right settings pedestal)
+        addBox(this.root, 'courtyard_floor', [0.4, -0.25, 1.6], [17.8, 0.5, 9.8], stoneDark);
+        addBox(this.root, 'courtyard_inlay', [0.4, 0.01, 1.2], [14.4, 0.04, 6.4], stoneMid);
 
-        // Back wall & decorative pilasters (non-overlapping heights/depths to prevent Z-fighting)
-        addBox(this.root, 'back_wall_left', [-4.6, 1.65, -1.6], [2.4, 3.3, 0.6], stoneMid);
-        addBox(this.root, 'back_wall_center', [-0.85, 1.65, -1.6], [1.1, 3.3, 0.6], stoneMid);
-        addBox(this.root, 'back_wall_right', [2.9, 1.65, -1.6], [2.4, 3.3, 0.6], stoneMid);
-        addBox(this.root, 'back_wall_top', [-0.85, 3.85, -1.6], [9.8, 1.1, 0.64], stoneDark);
+        // Back wall & decorative pilasters spanning 3 doors centered at x = -3.7, -0.2, 3.3
+        addBox(this.root, 'back_wall_outer_l', [-5.75, 1.65, -1.6], [2.0, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_gap_l', [-1.95, 1.65, -1.6], [1.26, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_gap_r', [1.55, 1.65, -1.6], [1.26, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_outer_r', [5.35, 1.65, -1.6], [2.0, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_top', [-0.2, 3.85, -1.6], [13.2, 1.1, 0.64], stoneDark);
 
         // Decorative pillars (slightly taller and proud of the wall to avoid coplanar faces)
-        for (const px of [-5.5, -3.7, -1.45, -0.25, 2.05, 3.85]) {
+        for (const px of [-6.55, -4.95, -2.5, -1.4, 1.0, 2.1, 4.55, 6.15]) {
             addBox(this.root, `pillar_${px}`, [px, 2.24, -1.24], [0.36, 4.48, 0.36], stoneLight);
         }
 
-        // Torch sconces flanking the doors (with warm point lights for night mode visibility)
-        for (const tx of [-4.05, -0.85, 2.45]) {
+        // Torch sconces flanking the 3 doors
+        for (const tx of [-5.2, -1.95, 1.55, 4.8]) {
             addBox(this.root, `sconce_base_${tx}`, [tx, 2.15, -1.22], [0.16, 0.42, 0.18], stoneDark);
             const flame = addBox(
                 this.root,
@@ -282,7 +358,7 @@ export class StartScene {
             torchLight.addComponent('light', {
                 type: 'point',
                 color: new Color().fromString('#ffbe78'),
-                intensity: 1.5,
+                intensity: 1.4,
                 range: 9.5,
                 castShadows: false,
             });
@@ -293,7 +369,7 @@ export class StartScene {
         // Door 1: 我来闯关 (Play)
         this.playDoor = this.buildDoor(
             'door_play',
-            -2.6,
+            -3.7,
             -1.45,
             '我来闯关',
             '亲自操控小人挑战迷宫',
@@ -309,7 +385,7 @@ export class StartScene {
         // Door 2: 观战 (Spectate)
         this.spectateDoor = this.buildDoor(
             'door_spectate',
-            0.9,
+            -0.2,
             -1.45,
             '观战',
             'AI 小人自动连续闯关',
@@ -322,13 +398,31 @@ export class StartScene {
             stoneLight,
         );
 
-        // Toolbox: 设置 (Settings) on a stone pedestal on the right
-        addBox(this.root, 'toolbox_pedestal', [3.85, 0.36, 0.85], [1.65, 0.72, 1.25], stoneMid);
-        addBox(this.root, 'toolbox_pedestal_top', [3.85, 0.74, 0.85], [1.75, 0.08, 1.35], stoneLight);
+        // Door 3: 迷宫实验室 (Lab Showcase)
+        this.labDoor = this.buildDoor(
+            'door_lab',
+            3.3,
+            -1.45,
+            '迷宫实验室',
+            '圆角与另类迷宫参数展示',
+            '#4a3668',
+            '#c084fc',
+            '#9333ea',
+            '#26153d',
+            '#12091f',
+            goldTrim,
+            stoneLight,
+        );
+
+        // Toolbox: 设置 (Settings) on a stone pedestal on the front-right
+        const tbX = 4.95;
+        const tbZ = 1.6;
+        addBox(this.root, 'toolbox_pedestal', [tbX, 0.36, tbZ], [1.85, 0.72, 1.38], stoneMid);
+        addBox(this.root, 'toolbox_pedestal_top', [tbX, 0.74, tbZ], [1.96, 0.08, 1.48], stoneLight);
 
         const toolboxRoot = new Entity('toolbox_settings');
-        toolboxRoot.setLocalPosition(3.85, 0.78, 0.85);
-        toolboxRoot.setLocalEulerAngles(0, -24, 0);
+        toolboxRoot.setLocalPosition(tbX, 0.78, tbZ);
+        toolboxRoot.setLocalEulerAngles(0, -28, 0);
         this.root.addChild(toolboxRoot);
 
         const boxRedMat = makeMaterial('#e04f44', { gloss: 0.55, metalness: 0.2 });
@@ -340,41 +434,79 @@ export class StartScene {
             gloss: 0.8,
         });
 
-        // Toolbox lower body
-        addBox(toolboxRoot, 'tb_body', [0, 0.24, 0], [1.18, 0.48, 0.72], boxRedMat);
-        addBox(toolboxRoot, 'tb_rim', [0, 0.47, 0], [1.22, 0.05, 0.76], steelMat);
-        // Front latches
-        addBox(toolboxRoot, 'tb_latch_l', [-0.32, 0.42, 0.38], [0.12, 0.16, 0.05], this.toolboxAccentMat);
-        addBox(toolboxRoot, 'tb_latch_r', [0.32, 0.42, 0.38], [0.12, 0.16, 0.05], this.toolboxAccentMat);
+        const toolboxLabelTex = createToolboxLabelTexture(
+            this.app.graphicsDevice,
+            '设置',
+            '调整游玩参数',
+        );
+        this.toolboxLabelMat = new StandardMaterial();
+        this.toolboxLabelMat.diffuse = Color.WHITE;
+        this.toolboxLabelMat.diffuseMap = toolboxLabelTex;
+        this.toolboxLabelMat.emissive = Color.WHITE;
+        this.toolboxLabelMat.emissiveMap = toolboxLabelTex;
+        this.toolboxLabelMat.emissiveIntensity = 0.8;
+        this.toolboxLabelMat.gloss = 0.45;
+        this.toolboxLabelMat.update();
 
-        // Lid pivot at the back edge (z = -0.36, y = 0.49)
+        // Toolbox lower body (wider/taller so the painted 3D label reads crisply)
+        addBox(toolboxRoot, 'tb_body', [0, 0.32, 0], [1.46, 0.64, 0.88], boxRedMat);
+        addBox(toolboxRoot, 'tb_rim', [0, 0.63, 0], [1.5, 0.05, 0.92], steelMat);
+        // Front latches
+        addBox(toolboxRoot, 'tb_latch_l', [-0.46, 0.56, 0.45], [0.14, 0.16, 0.05], this.toolboxAccentMat);
+        addBox(toolboxRoot, 'tb_latch_r', [0.46, 0.56, 0.45], [0.14, 0.16, 0.05], this.toolboxAccentMat);
+
+        // 3D Label plate painted directly onto the front face of the toolbox body
+        addBox(toolboxRoot, 'tb_front_label_frame', [0, 0.28, 0.448], [1.3, 0.46, 0.025], this.toolboxAccentMat, false);
+        addBox(toolboxRoot, 'tb_front_label', [0, 0.28, 0.465], [1.22, 0.4, 0.02], this.toolboxLabelMat, false);
+
+        // Secondary crisp label plate on the front face of the stone pedestal
+        const pedLabelTex = createToolboxLabelTexture(
+            this.app.graphicsDevice,
+            '工具箱设置',
+            '点击箱体打开选项',
+        );
+        const pedLabelMat = new StandardMaterial();
+        pedLabelMat.diffuse = Color.WHITE;
+        pedLabelMat.diffuseMap = pedLabelTex;
+        pedLabelMat.emissive = Color.WHITE;
+        pedLabelMat.emissiveMap = pedLabelTex;
+        pedLabelMat.emissiveIntensity = 0.62;
+        pedLabelMat.gloss = 0.4;
+        pedLabelMat.update();
+
+        const pedLabelRoot = new Entity('toolbox_pedestal_label_root');
+        pedLabelRoot.setLocalPosition(tbX, 0.36, tbZ);
+        pedLabelRoot.setLocalEulerAngles(0, -28, 0);
+        this.root.addChild(pedLabelRoot);
+        addBox(pedLabelRoot, 'tb_ped_label', [0, 0, 0.71], [1.56, 0.46, 0.04], pedLabelMat, false);
+
+        // Lid pivot at the back edge (z = -0.44, y = 0.65)
         this.toolboxLidPivot = new Entity('tb_lid_pivot');
-        this.toolboxLidPivot.setLocalPosition(0, 0.49, -0.36);
+        this.toolboxLidPivot.setLocalPosition(0, 0.65, -0.44);
         toolboxRoot.addChild(this.toolboxLidPivot);
 
-        addBox(this.toolboxLidPivot, 'tb_lid', [0, 0.08, 0.36], [1.22, 0.16, 0.76], boxRedMat);
+        addBox(this.toolboxLidPivot, 'tb_lid', [0, 0.09, 0.44], [1.5, 0.18, 0.92], boxRedMat);
         // Handle on top of lid
-        addBox(this.toolboxLidPivot, 'tb_handle_l', [-0.22, 0.2, 0.36], [0.06, 0.1, 0.06], steelMat);
-        addBox(this.toolboxLidPivot, 'tb_handle_r', [0.22, 0.2, 0.36], [0.06, 0.1, 0.06], steelMat);
-        addBox(this.toolboxLidPivot, 'tb_handle_bar', [0, 0.25, 0.36], [0.54, 0.06, 0.07], this.toolboxAccentMat);
-
-        // Interactive bounding boxes (door boxes include the 3D header plaques)
-        const settingsLabel = this.createFloatingLabel('settings', '设置', '调整本次游玩参数', 'is-settings');
+        addBox(this.toolboxLidPivot, 'tb_handle_l', [-0.28, 0.22, 0.44], [0.06, 0.11, 0.06], steelMat);
+        addBox(this.toolboxLidPivot, 'tb_handle_r', [0.28, 0.22, 0.44], [0.06, 0.11, 0.06], steelMat);
+        addBox(this.toolboxLidPivot, 'tb_handle_bar', [0, 0.27, 0.44], [0.66, 0.07, 0.08], this.toolboxAccentMat);
 
         this.targets.push(
             {
                 id: 'play',
-                box: new BoundingBox(new Vec3(-2.6, 1.9, -1.35), new Vec3(1.12, 1.92, 0.55)),
+                box: new BoundingBox(new Vec3(-3.7, 1.9, -1.35), new Vec3(1.12, 1.92, 0.55)),
             },
             {
                 id: 'spectate',
-                box: new BoundingBox(new Vec3(0.9, 1.9, -1.35), new Vec3(1.12, 1.92, 0.55)),
+                box: new BoundingBox(new Vec3(-0.2, 1.9, -1.35), new Vec3(1.12, 1.92, 0.55)),
+            },
+            {
+                id: 'lab',
+                box: new BoundingBox(new Vec3(3.3, 1.9, -1.35), new Vec3(1.12, 1.92, 0.55)),
             },
             {
                 id: 'settings',
-                box: new BoundingBox(new Vec3(3.85, 1.15, 0.85), new Vec3(0.85, 0.65, 0.65)),
-                labelAnchor: new Vec3(3.85, 2.05, 0.85),
-                labelEl: settingsLabel,
+                box: new BoundingBox(new Vec3(tbX, 1.0, tbZ), new Vec3(1.1, 0.95, 0.85)),
             },
         );
 
@@ -499,35 +631,10 @@ export class StartScene {
         header.innerHTML = `
             <div class="start-badge">PLAYCANVAS · 3D 迷宫冒险</div>
             <h1 class="start-title">Maze Fortress</h1>
-            <p class="start-subtitle">推开一扇大门进入迷宫，或点击右侧工具箱调整设置</p>
+            <p class="start-subtitle">推开一扇大门进入对应模式，或点击右侧工具箱调整设置</p>
         `;
         overlay.appendChild(header);
         return overlay;
-    }
-
-    private createFloatingLabel(
-        id: StartAction,
-        title: string,
-        subtitle: string,
-        variantClass: string,
-    ): HTMLButtonElement {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `start-label-pill ${variantClass}`;
-        btn.innerHTML = `<span class="pill-title">${title}</span><span class="pill-sub">${subtitle}</span>`;
-        btn.addEventListener('pointerenter', () => {
-            if (!this.active || this.transitioning || this.settingsOpen) return;
-            this.hovered = id;
-        });
-        btn.addEventListener('pointerleave', () => {
-            if (this.hovered === id) this.hovered = null;
-        });
-        btn.addEventListener('click', (event) => {
-            event.stopPropagation();
-            this.triggerAction(id);
-        });
-        this.overlayEl.appendChild(btn);
-        return btn;
     }
 
     private bindPointerEvents() {
@@ -545,12 +652,6 @@ export class StartScene {
 
             if (this.transitioning || this.settingsOpen) {
                 canvas.style.cursor = '';
-                return;
-            }
-
-            // Don't override if pointer is hovering over an HTML label pill
-            if ((event.target as Element | null)?.closest?.('.start-label-pill')) {
-                canvas.style.cursor = 'pointer';
                 return;
             }
 
@@ -635,9 +736,11 @@ export class StartScene {
             this.transitioning = null;
             this.playDoor.angle = 0;
             this.spectateDoor.angle = 0;
+            this.labDoor.angle = 0;
             this.toolboxAngle = 0;
             this.playDoor.hinge.setLocalEulerAngles(0, 0, 0);
             this.spectateDoor.hinge.setLocalEulerAngles(0, 0, 0);
+            this.labDoor.hinge.setLocalEulerAngles(0, 0, 0);
             this.toolboxLidPivot.setLocalEulerAngles(0, 0, 0);
             this.currentCamPos.copy(this.baseCamPos);
             this.currentCamLook.copy(this.baseCamLook);
@@ -674,15 +777,23 @@ export class StartScene {
                 : this.hovered === 'spectate'
                   ? -14
                   : 0;
+        const labTargetAngle =
+            this.transitioning?.action === 'lab'
+                ? -106 * easeOutCubic(Math.min(1, this.transitioning.elapsed / (this.transitioning.duration * 0.75)))
+                : this.hovered === 'lab'
+                  ? -14
+                  : 0;
         const toolboxTargetAngle = this.settingsOpen ? 42 : this.hovered === 'settings' ? 18 : 0;
 
         const animK = 1 - Math.exp(-dt * 12);
         this.playDoor.angle += (playTargetAngle - this.playDoor.angle) * animK;
         this.spectateDoor.angle += (spectateTargetAngle - this.spectateDoor.angle) * animK;
+        this.labDoor.angle += (labTargetAngle - this.labDoor.angle) * animK;
         this.toolboxAngle += (toolboxTargetAngle - this.toolboxAngle) * animK;
 
         this.playDoor.hinge.setLocalEulerAngles(0, this.playDoor.angle, 0);
         this.spectateDoor.hinge.setLocalEulerAngles(0, this.spectateDoor.angle, 0);
+        this.labDoor.hinge.setLocalEulerAngles(0, this.labDoor.angle, 0);
         this.toolboxLidPivot.setLocalEulerAngles(-this.toolboxAngle, 0, 0);
 
         this.updateDoorGlow(this.playDoor, this.hovered === 'play' || this.transitioning?.action === 'play');
@@ -690,10 +801,13 @@ export class StartScene {
             this.spectateDoor,
             this.hovered === 'spectate' || this.transitioning?.action === 'spectate',
         );
+        this.updateDoorGlow(this.labDoor, this.hovered === 'lab' || this.transitioning?.action === 'lab');
 
         const tbHover = this.hovered === 'settings' || this.settingsOpen;
         this.toolboxAccentMat.emissiveIntensity = tbHover ? 1.45 : 0.5;
         this.toolboxAccentMat.update();
+        this.toolboxLabelMat.emissiveIntensity = tbHover ? 1.35 : 0.8;
+        this.toolboxLabelMat.update();
 
         // Camera idle sway or doorway dolly transition
         if (this.transitioning) {
@@ -701,7 +815,12 @@ export class StartScene {
             this.transitioning.elapsed += dt;
             const t = Math.min(1, this.transitioning.elapsed / this.transitioning.duration);
             const eased = easeOutCubic(t);
-            const door = this.transitioning.action === 'play' ? this.playDoor : this.spectateDoor;
+            const door =
+                this.transitioning.action === 'play'
+                    ? this.playDoor
+                    : this.transitioning.action === 'spectate'
+                      ? this.spectateDoor
+                      : this.labDoor;
 
             this.currentCamPos.lerp(this.baseCamPos, door.doorCenterWorld, eased);
             this.currentCamLook.lerp(
@@ -716,7 +835,8 @@ export class StartScene {
                 const action = this.transitioning.action;
                 this.transitioning = null;
                 if (action === 'play') this.callbacks.onSelectPlay();
-                else this.callbacks.onSelectSpectate();
+                else if (action === 'spectate') this.callbacks.onSelectSpectate();
+                else this.callbacks.onSelectLab();
                 return;
             }
         } else {
@@ -728,18 +848,6 @@ export class StartScene {
             this.currentCamLook.lerp(this.currentCamLook, this.baseCamLook, camK);
             this.cameraEntity.setPosition(this.currentCamPos);
             this.cameraEntity.lookAt(this.currentCamLook);
-        }
-
-        // Project 3D anchors to screen-space floating labels (if any)
-        const cam = this.cameraEntity.camera as CameraComponent | undefined;
-        if (cam) {
-            for (const target of this.targets) {
-                if (!target.labelAnchor || !target.labelEl) continue;
-                cam.worldToScreen(target.labelAnchor, this.tmpVec);
-                target.labelEl.style.left = `${this.tmpVec.x}px`;
-                target.labelEl.style.top = `${this.tmpVec.y}px`;
-                target.labelEl.classList.toggle('is-hovered', this.hovered === target.id);
-            }
         }
     }
 

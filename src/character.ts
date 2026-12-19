@@ -12,13 +12,17 @@ export type HeadgearType =
     | 'catEars'
     | 'horns'
     | 'antenna'
-    | 'headphones';
+    | 'headphones'
+    | 'halo'
+    | 'topHat'
+    | 'wizardHat'
+    | 'bunnyEars';
 
 export type EyeStyle = 'square' | 'wide' | 'sleepy' | 'pixel';
 export type EyewearType = 'none' | 'glasses' | 'visor';
 export type MouthStyle = 'smile' | 'open' | 'flat' | 'cat';
-export type BackAccessory = 'none' | 'backpack' | 'cape' | 'jetpack' | 'wings';
-export type ChestStyle = 'plain' | 'overalls' | 'tie' | 'stripe';
+export type BackAccessory = 'none' | 'backpack' | 'cape' | 'jetpack' | 'wings' | 'bow' | 'sword';
+export type ChestStyle = 'plain' | 'overalls' | 'tie' | 'stripe' | 'vest' | 'scarf' | 'badge';
 export type BodyType = 'tall' | 'normal' | 'scientist';
 export type BodyTypeSetting = 'auto' | BodyType;
 
@@ -130,12 +134,16 @@ const HEADGEARS: readonly HeadgearType[] = [
     'horns',
     'antenna',
     'headphones',
+    'halo',
+    'topHat',
+    'wizardHat',
+    'bunnyEars',
 ];
 const EYE_STYLES: readonly EyeStyle[] = ['square', 'wide', 'sleepy', 'pixel'];
 const EYEWEAR_TYPES: readonly EyewearType[] = ['none', 'none', 'glasses', 'visor'];
 const MOUTH_STYLES: readonly MouthStyle[] = ['smile', 'open', 'flat', 'cat'];
-const BACK_ACCESSORIES: readonly BackAccessory[] = ['none', 'backpack', 'cape', 'jetpack', 'wings'];
-const CHEST_STYLES: readonly ChestStyle[] = ['plain', 'overalls', 'tie', 'stripe'];
+const BACK_ACCESSORIES: readonly BackAccessory[] = ['none', 'backpack', 'cape', 'jetpack', 'wings', 'bow', 'sword'];
+const CHEST_STYLES: readonly ChestStyle[] = ['plain', 'overalls', 'tie', 'stripe', 'vest', 'scarf', 'badge'];
 const BODY_TYPES: readonly BodyType[] = ['tall', 'normal', 'scientist'];
 
 export const BODY_TYPE_LABELS: Record<BodyType, string> = {
@@ -169,6 +177,10 @@ const HEADGEAR_LABELS: Record<HeadgearType, string> = {
     horns: '小牛角',
     antenna: '天线',
     headphones: '耳机',
+    halo: '小光环',
+    topHat: '礼帽',
+    wizardHat: '巫师帽',
+    bunnyEars: '兔耳',
 };
 
 const BACK_LABELS: Record<BackAccessory, string> = {
@@ -177,6 +189,8 @@ const BACK_LABELS: Record<BackAccessory, string> = {
     cape: '披风',
     jetpack: '喷射包',
     wings: '小翅膀',
+    bow: '蝴蝶结',
+    sword: '小木剑',
 };
 
 const EYEWEAR_LABELS: Record<EyewearType, string> = {
@@ -800,6 +814,17 @@ export class CartoonCharacterRig {
         addMeshPart(knee, `shin_${side}`, shinMesh, pantsMat, [0, -shinH / 2, 0]);
         const shoeMesh = this.trackMesh(createRoundedBlockMesh(device, legW * 1.06, shoeH, legD * 1.38, 0.018, 0.8));
         addMeshPart(knee, `shoe_${side}`, shoeMesh, shoeMat, [0, -shinH + shoeH / 2, legD * 0.16]);
+        // 鞋底浅色边缘与鞋头细节，提升近景质感
+        const soleMat = this.trackMat(createMaterial('#f1f5f9', 0.82));
+        addBoxPart(
+            knee,
+            `shoe_sole_${side}`,
+            soleMat,
+            [0, -shinH + 0.011, legD * 0.16],
+            [legW * 1.09, 0.02, legD * 1.41],
+            [0, 0, 0],
+            false,
+        );
         return knee;
     }
 
@@ -816,8 +841,65 @@ export class CartoonCharacterRig {
         const upperMesh = this.trackMesh(createRoundedBlockMesh(device, armW, upperArmH, armW, 0.015, 0.84));
         addMeshPart(shoulderBone, `upper_arm_${side}`, upperMesh, shirtMat, [0, -upperArmH / 2, 0]);
         const elbow = createBone(shoulderBone, `bone_elbow_${side}`, [0, -upperArmH, 0]);
+
+        // 袖口收边环：让短袖/上衣与皮肤前臂的衔接更有层次感
+        const cuffH = Math.max(0.022, forearmH * 0.16);
+        const cuffMesh = this.trackMesh(
+            createRoundedBlockMesh(device, armW * 0.98, cuffH, armW * 0.98, 0.01, 0.82),
+        );
+        addMeshPart(elbow, `wrist_cuff_${side}`, cuffMesh, shirtMat, [0, -cuffH * 0.45, 0]);
+
         const foreMesh = this.trackMesh(createRoundedBlockMesh(device, armW * 0.9, forearmH, armW * 0.9, 0.015, 0.84));
         addMeshPart(elbow, `forearm_${side}`, foreMesh, skinMat, [0, -forearmH / 2, 0]);
+
+        // 手部细节组装：圆润手掌 + 4 根错落微曲的手指 + 对向大拇指
+        const handGroup = new Entity(`hand_detail_${side}`);
+        handGroup.setLocalPosition(0, -forearmH, 0);
+        elbow.addChild(handGroup);
+
+        const palmW = armW * 0.92;
+        const palmH = armW * 0.72;
+        const palmD = armW * 0.54;
+        const palmMesh = this.trackMesh(createRoundedBlockMesh(device, palmW, palmH, palmD, 0.014, 0.82));
+        addMeshPart(handGroup, `palm_${side}`, palmMesh, skinMat, [0, -palmH * 0.32, 0.008]);
+
+        // 4 根手指（食指、中指、无名指、小指），长度略有起伏并微微前屈
+        const innerSign = side === 'L' ? -1 : 1;
+        const fingerLenRatios = [0.42, 0.48, 0.44, 0.34] as const;
+        const fingerW = palmW * 0.21;
+        const fingerD = palmD * 0.56;
+        const fingerSpacing = palmW * 0.23;
+
+        for (let i = 0; i < 4; i++) {
+            const fingerH = armW * fingerLenRatios[i];
+            const fx = (1.5 - i) * fingerSpacing * -innerSign;
+            const fy = -palmH * 0.68 - fingerH * 0.32;
+            const fz = 0.016 + (i === 1 ? 0.003 : 0);
+            addBoxPart(
+                handGroup,
+                `finger_${side}_${i}`,
+                skinMat,
+                [fx, fy, fz],
+                [fingerW, fingerH, fingerD],
+                [-14, 0, 0],
+                false,
+            );
+        }
+
+        // 大拇指：朝向身体内侧并略微向前张开
+        const thumbH = armW * 0.38;
+        const thumbW = palmW * 0.26;
+        const thumbD = palmD * 0.62;
+        addBoxPart(
+            handGroup,
+            `thumb_${side}`,
+            skinMat,
+            [innerSign * (palmW * 0.48), -palmH * 0.28, palmD * 0.28],
+            [thumbW, thumbH, thumbD],
+            [-18, 0, innerSign * -28],
+            false,
+        );
+
         return elbow;
     }
 
@@ -882,6 +964,87 @@ export class CartoonCharacterRig {
                     false,
                 );
                 break;
+            case 'vest':
+                // 马甲前片与中缝纽扣
+                addBoxPart(
+                    spine,
+                    'vest_L',
+                    pantsMat,
+                    [-torsoW * 0.27, torsoH * 0.46, frontZ],
+                    [torsoW * 0.4, torsoH * 0.84, 0.02],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'vest_R',
+                    pantsMat,
+                    [torsoW * 0.27, torsoH * 0.46, frontZ],
+                    [torsoW * 0.4, torsoH * 0.84, 0.02],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'vest_btn_top',
+                    accentMat,
+                    [0, torsoH * 0.34, frontZ + 0.008],
+                    [0.036, 0.036, 0.012],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'vest_btn_bot',
+                    accentMat,
+                    [0, torsoH * 0.18, frontZ + 0.008],
+                    [0.036, 0.036, 0.012],
+                    [0, 0, 0],
+                    false,
+                );
+                break;
+            case 'scarf':
+                // 绕颈围巾与前胸垂尾
+                addBoxPart(
+                    spine,
+                    'scarf_wrap',
+                    accentMat,
+                    [0, torsoH - 0.015, 0],
+                    [torsoW * 1.08, 0.075, torsoD * 1.18],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'scarf_tail',
+                    accentMat,
+                    [torsoW * 0.18, torsoH * 0.66, frontZ + 0.012],
+                    [0.075, torsoH * 0.48, 0.026],
+                    [0, 0, -8],
+                    false,
+                );
+                break;
+            case 'badge':
+                // 左胸小徽章（底托 + 十字/高光芯）
+                addBoxPart(
+                    spine,
+                    'chest_badge_base',
+                    accentMat,
+                    [-torsoW * 0.22, torsoH * 0.64, frontZ + 0.004],
+                    [0.095, 0.095, 0.018],
+                    [0, 0, 45],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'chest_badge_core',
+                    pantsMat,
+                    [-torsoW * 0.22, torsoH * 0.64, frontZ + 0.012],
+                    [0.048, 0.048, 0.012],
+                    [0, 0, 0],
+                    false,
+                );
+                break;
             case 'plain':
                 break;
         }
@@ -915,16 +1078,85 @@ export class CartoonCharacterRig {
                     [torsoW * 0.52, torsoH * 0.28, 0.03],
                 );
                 break;
-            case 'cape':
+            case 'cape': {
+                // 分层飘逸披风：肩扣领襟 + 三段渐宽披风主体 + 竖向褶皱 + 金色下摆滚边
+                const capeZ = -(torsoD / 2 + 0.025);
                 addBoxPart(
                     spine,
-                    'cape_mesh',
+                    'cape_collar',
                     accentMat,
-                    [0, torsoH * 0.42, -(torsoD / 2 + 0.03)],
-                    [torsoW * 0.96, torsoH * 1.12, 0.035],
-                    [10, 0, 0],
+                    [0, torsoH * 0.9, -(torsoD / 2 + 0.01)],
+                    [torsoW * 0.98, 0.06, torsoD * 0.55],
                 );
+                addBoxPart(
+                    spine,
+                    'cape_clasp_L',
+                    goldMat,
+                    [-torsoW * 0.34, torsoH * 0.89, capeZ - 0.01],
+                    [0.055, 0.055, 0.03],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'cape_clasp_R',
+                    goldMat,
+                    [torsoW * 0.34, torsoH * 0.89, capeZ - 0.01],
+                    [0.055, 0.055, 0.03],
+                    [0, 0, 0],
+                    false,
+                );
+                addBoxPart(
+                    spine,
+                    'cape_upper',
+                    accentMat,
+                    [0, torsoH * 0.68, capeZ - 0.02],
+                    [torsoW * 0.9, torsoH * 0.42, 0.03],
+                    [8, 0, 0],
+                );
+                addBoxPart(
+                    spine,
+                    'cape_mid',
+                    accentMat,
+                    [0, torsoH * 0.34, capeZ - 0.065],
+                    [torsoW * 1.04, torsoH * 0.44, 0.028],
+                    [15, 0, 0],
+                );
+                addBoxPart(
+                    spine,
+                    'cape_hem',
+                    accentMat,
+                    [0, torsoH * 0.03, capeZ - 0.13],
+                    [torsoW * 1.16, torsoH * 0.34, 0.026],
+                    [22, 0, 0],
+                );
+                // 披风金色下摆滚边
+                addBoxPart(
+                    spine,
+                    'cape_trim',
+                    goldMat,
+                    [0, -torsoH * 0.125, capeZ - 0.19],
+                    [torsoW * 1.18, 0.048, 0.03],
+                    [22, 0, 0],
+                    false,
+                );
+                // 两侧立体竖向褶皱，增加层次感
+                for (const [label, sign] of [
+                    ['L', -1],
+                    ['R', 1],
+                ] as const) {
+                    addBoxPart(
+                        spine,
+                        `cape_pleat_${label}`,
+                        shirtMat,
+                        [sign * torsoW * 0.32, torsoH * 0.32, capeZ - 0.088],
+                        [0.045, torsoH * 0.86, 0.018],
+                        [15, 0, sign * 4],
+                        false,
+                    );
+                }
                 break;
+            }
             case 'jetpack':
                 addBoxPart(
                     spine,
@@ -955,24 +1187,105 @@ export class CartoonCharacterRig {
                     [0.06, 0.07, 0.06],
                 );
                 break;
-            case 'wings':
+            case 'wings': {
+                // 分层羽翼：肩背挂点 + 金边前缘翼骨 + 4 层阶梯状外展羽毛
+                const wingRootZ = -(torsoD / 2 + 0.032);
+                const featherSpecs: ReadonlyArray<[number, number, number, number, number]> = [
+                    // [横向偏移, 纵向偏移, 长度, 高度, 俯仰倾角(deg)]
+                    [0.24, 0.085, 0.3, 0.082, 22],
+                    [0.2, 0.02, 0.25, 0.072, 10],
+                    [0.16, -0.04, 0.2, 0.064, -2],
+                    [0.12, -0.095, 0.14, 0.056, -14],
+                ];
+                for (const [label, sign] of [
+                    ['L', -1],
+                    ['R', 1],
+                ] as const) {
+                    const wingPivot = new Entity(`wing_pivot_${label}`);
+                    wingPivot.setLocalPosition(sign * torsoW * 0.26, torsoH * 0.64, wingRootZ);
+                    wingPivot.setLocalEulerAngles(0, -sign * 26, sign * 8);
+                    spine.addChild(wingPivot);
+
+                    // 翼根衔接点
+                    addBoxPart(wingPivot, `wing_joint_${label}`, goldMat, [sign * 0.04, 0.02, 0], [0.08, 0.09, 0.052]);
+                    // 上缘金色翼骨饰条
+                    addBoxPart(
+                        wingPivot,
+                        `wing_edge_${label}`,
+                        goldMat,
+                        [sign * 0.22, 0.115, 0.008],
+                        [0.32, 0.032, 0.038],
+                        [0, 0, sign * 24],
+                        false,
+                    );
+                    // 4 片层叠羽毛（略微前后错开防止 Z-fighting）
+                    featherSpecs.forEach(([ox, oy, fw, fh, angle], idx) => {
+                        addBoxPart(
+                            wingPivot,
+                            `wing_feather_${label}_${idx}`,
+                            whiteMat,
+                            [sign * ox, oy, -idx * 0.007],
+                            [fw, fh, 0.03 - idx * 0.003],
+                            [0, 0, sign * angle],
+                        );
+                    });
+                }
+                break;
+            }
+            case 'bow':
+                // 背部双叶蝴蝶结与中央结扣
                 addBoxPart(
                     spine,
-                    'wing_L',
-                    whiteMat,
-                    [-torsoW * 0.55, torsoH * 0.62, -(torsoD / 2 + 0.04)],
-                    [0.24, 0.16, 0.035],
-                    [0, 22, 14],
+                    'bow_knot',
+                    goldMat,
+                    [0, torsoH * 0.6, backZ + 0.02],
+                    [0.075, 0.075, 0.045],
                 );
                 addBoxPart(
                     spine,
-                    'wing_R',
-                    whiteMat,
-                    [torsoW * 0.55, torsoH * 0.62, -(torsoD / 2 + 0.04)],
-                    [0.24, 0.16, 0.035],
-                    [0, -22, -14],
+                    'bow_loop_L',
+                    accentMat,
+                    [-0.125, torsoH * 0.6, backZ + 0.02],
+                    [0.18, 0.115, 0.04],
+                    [0, 0, 12],
+                );
+                addBoxPart(
+                    spine,
+                    'bow_loop_R',
+                    accentMat,
+                    [0.125, torsoH * 0.6, backZ + 0.02],
+                    [0.18, 0.115, 0.04],
+                    [0, 0, -12],
+                );
+                addBoxPart(
+                    spine,
+                    'bow_tail_L',
+                    accentMat,
+                    [-0.06, torsoH * 0.43, backZ + 0.02],
+                    [0.06, 0.18, 0.026],
+                    [8, 0, 16],
+                );
+                addBoxPart(
+                    spine,
+                    'bow_tail_R',
+                    accentMat,
+                    [0.06, torsoH * 0.43, backZ + 0.02],
+                    [0.06, 0.18, 0.026],
+                    [8, 0, -16],
                 );
                 break;
+            case 'sword': {
+                // 斜背的小木剑（剑身 + 护手 + 剑柄 + 剑首）
+                const sword = new Entity('back_sword');
+                sword.setLocalPosition(0, torsoH * 0.56, backZ + 0.02);
+                sword.setLocalEulerAngles(0, 0, -34);
+                spine.addChild(sword);
+                addBoxPart(sword, 'sword_blade', whiteMat, [0, -0.06, 0], [0.065, 0.46, 0.028]);
+                addBoxPart(sword, 'sword_guard', goldMat, [0, 0.18, 0], [0.18, 0.04, 0.045]);
+                addBoxPart(sword, 'sword_grip', accentMat, [0, 0.27, 0], [0.045, 0.14, 0.038]);
+                addBoxPart(sword, 'sword_pommel', goldMat, [0, 0.355, 0], [0.062, 0.055, 0.052]);
+                break;
+            }
             case 'none':
                 break;
         }
@@ -1375,6 +1688,93 @@ export class CartoonCharacterRig {
                 );
                 addBoxPart(head, 'hp_cup_L', accentMat, [-(headW / 2 + 0.05), headH * 0.5, 0], [0.065, 0.155, 0.155]);
                 addBoxPart(head, 'hp_cup_R', accentMat, [headW / 2 + 0.05, headH * 0.5, 0], [0.065, 0.155, 0.155]);
+                break;
+
+            case 'halo': {
+                // 头发底帽 + 悬浮金色方环光环
+                addMeshPart(head, 'hair_base', capMesh(headW * 1.02, 0.06, headD * 1.02), hairMat, [
+                    0,
+                    topY + 0.02,
+                    0,
+                ]);
+                const haloY = topY + 0.2;
+                const haloR = headW * 0.34;
+                const thick = 0.036;
+                addBoxPart(head, 'halo_F', goldMat, [0, haloY, haloR], [haloR * 2.1, thick, thick], [0, 0, 0], false);
+                addBoxPart(head, 'halo_B', goldMat, [0, haloY, -haloR], [haloR * 2.1, thick, thick], [0, 0, 0], false);
+                addBoxPart(head, 'halo_L', goldMat, [-haloR, haloY, 0], [thick, thick, haloR * 1.9], [0, 0, 0], false);
+                addBoxPart(head, 'halo_R', goldMat, [haloR, haloY, 0], [thick, thick, haloR * 1.9], [0, 0, 0], false);
+                break;
+            }
+
+            case 'topHat':
+                // 优雅小礼帽（帽檐 + 帽筒 + 金色丝带）
+                addMeshPart(head, 'hair_base', capMesh(headW * 1.01, 0.05, headD * 1.01), hairMat, [
+                    0,
+                    topY + 0.015,
+                    0,
+                ]);
+                addBoxPart(head, 'tophat_brim', accentMat, [0, topY + 0.045, 0], [headW * 1.18, 0.036, headD * 1.18]);
+                addBoxPart(head, 'tophat_ribbon', goldMat, [0, topY + 0.088, 0], [headW * 0.78, 0.048, headD * 0.78]);
+                addBoxPart(head, 'tophat_crown', accentMat, [0, topY + 0.21, 0], [headW * 0.74, 0.22, headD * 0.74]);
+                break;
+
+            case 'wizardHat':
+                // 层叠尖顶巫师帽（略微后倾更显俏皮）
+                addMeshPart(head, 'hair_base', capMesh(headW * 1.02, 0.05, headD * 1.02), hairMat, [
+                    0,
+                    topY + 0.014,
+                    0,
+                ]);
+                addBoxPart(head, 'wiz_brim', accentMat, [0, topY + 0.042, 0], [headW * 1.28, 0.036, headD * 1.28]);
+                addBoxPart(head, 'wiz_band', goldMat, [0, topY + 0.082, 0], [headW * 0.8, 0.045, headD * 0.8]);
+                addBoxPart(
+                    head,
+                    'wiz_mid',
+                    accentMat,
+                    [0, topY + 0.17, -0.02],
+                    [headW * 0.62, 0.14, headD * 0.62],
+                    [-10, 0, 0],
+                );
+                addBoxPart(
+                    head,
+                    'wiz_tip',
+                    accentMat,
+                    [0, topY + 0.29, -0.06],
+                    [headW * 0.34, 0.14, headD * 0.34],
+                    [-22, 0, 0],
+                );
+                break;
+
+            case 'bunnyEars':
+                // 长兔耳（外耳 + 浅肤色内耳）
+                addMeshPart(head, 'hair_base', capMesh(headW * 1.02, 0.06, headD * 1.02), hairMat, [
+                    0,
+                    topY + 0.02,
+                    0,
+                ]);
+                for (const [label, sign] of [
+                    ['L', -1],
+                    ['R', 1],
+                ] as const) {
+                    addBoxPart(
+                        head,
+                        `bunny_outer_${label}`,
+                        hairMat,
+                        [sign * headW * 0.24, topY + 0.2, -0.01],
+                        [0.092, 0.29, 0.068],
+                        [-6, 0, -sign * 8],
+                    );
+                    addBoxPart(
+                        head,
+                        `bunny_inner_${label}`,
+                        skinMat,
+                        [sign * headW * 0.24, topY + 0.19, 0.018],
+                        [0.046, 0.2, 0.028],
+                        [-6, 0, -sign * 8],
+                        false,
+                    );
+                }
                 break;
         }
     }

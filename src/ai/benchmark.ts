@@ -53,6 +53,7 @@ interface SingleRunMetrics {
     dashUses: number;
 }
 
+/** 离线评测用的受限视野采样函数（与实时运行器 MazeAIRunner 规则保持一致）。 */
 function observeMaze(maze: MazeData, x: number, y: number, facingDeg: number, maxFrontVision: number): VisionSnapshot {
     const heading = degToHeading(facingDeg);
     const leftDir = turnHeading(heading, -1);
@@ -104,6 +105,10 @@ function observeMaze(maze: MazeData, x: number, y: number, facingDeg: number, ma
     };
 }
 
+/**
+ * 在无渲染环境下以虚拟游戏时钟运行单个 AI 完成指定迷宫，
+ * 统计通关状态、耗时、步数、指南针与冲刺使用次数；超时或动作超限时通过 AbortSignal 终止。
+ */
 async function runSingleMaze(bot: MazeAIController, maze: MazeData, maxGameTime: number): Promise<SingleRunMetrics> {
     const traits = getBodyTypeTraits(bot.bodyType);
     let x = 0;

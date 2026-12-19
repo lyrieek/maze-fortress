@@ -21,10 +21,10 @@ export interface MazeStyleParams {
     sunRotation: [number, number, number];
     skyColor: string;
     fogColor: string;
-    /** Linear fog range in follow camera mode. */
+    /** 跟随视角模式下的线性雾范围。 */
     fogStart: number;
     fogEnd: number;
-    /** Multiplier applied to fogStart/fogEnd in overview mode so distant overview remains readable at night. */
+    /** 俯瞰模式下对 fogStart/fogEnd 施加的缩放系数，确保夜晚全景依然清晰可读。 */
     overviewFogScale: number;
     flashlightEnabled: boolean;
     flashlightColor: string;
@@ -179,7 +179,7 @@ const TIME_CATEGORIES: readonly TimeOfDay[] = ['morning', 'noon', 'night'];
 const WALL_PATTERNS: readonly WallPattern[] = ['masonry', 'stone', 'fluted', 'panel'];
 const FLOOR_PATTERNS: readonly FloorPattern[] = ['tiles', 'cobble', 'checker', 'slate'];
 
-/** Deterministically derives maze visual & lighting style from a 4-digit HEX code. */
+/** 根据 4 位 HEX 种子确定性地派生迷宫视觉与光照风格参数。 */
 export function mazeStyleFromHex(rawHex: string): MazeStyleParams {
     const hex = normalizeHex(rawHex) ?? '0000';
     const rng = createHexRng(hex, 0x51a7);
@@ -281,7 +281,7 @@ export function mazeStyleFromHex(rawHex: string): MazeStyleParams {
     };
 }
 
-/** Short human-readable style summary for the HUD. */
+/** 生成用于在 HUD 展示的简短风格摘要文本。 */
 export function describeMazeStyle(style: MazeStyleParams): string {
     const base = `${TIME_OF_DAY_LABELS[style.timeOfDay]} · ${style.themeName}`;
     return style.flashlightEnabled ? `${base} · 手电筒` : base;

@@ -28,7 +28,7 @@ const DEFAULT_MAX_DROPS = 450;
 let globalDropSerial = 0;
 const SMALL_VARIANT_COUNT = 3;
 const LARGE_VARIANT_COUNT = 2;
-const MAZE_COLOR_TINT = 0.22; // Slight shift toward maze main color without overpowering character color
+const MAZE_COLOR_TINT = 0.22; // 轻微混入迷宫主色调，但不抢走角色本身颜色的辨识度
 
 function hexToRgb(hex: string): Rgb {
     const clean = hex.replace('#', '');
@@ -50,7 +50,7 @@ function rgba([r, g, b]: Rgb, factor = 1, alpha = 1): string {
     return `rgba(${clamp(r)}, ${clamp(g)}, ${clamp(b)}, ${alpha})`;
 }
 
-/** Simple deterministic PRNG for generating distinct organic splat shapes per variant. */
+/** 用于为每个变体生成独特有机颜料飞溅轮廓的简易确定性 PRNG。 */
 function makeVariantRng(seed: number): () => number {
     let s = seed | 0;
     return () => {
@@ -83,7 +83,7 @@ function createPaintTexture(
     const cy = size * 0.5;
     const baseR = size * (isLarge ? 0.34 : 0.31);
 
-    // Organic multi-lobe paint blob silhouette
+    // 有机多瓣颜料斑点轮廓（通过多频正弦/余弦叠加模拟不规则边缘）
     const p1 = rng() * Math.PI * 2;
     const p2 = rng() * Math.PI * 2;
     const p3 = rng() * Math.PI * 2;
@@ -107,7 +107,7 @@ function createPaintTexture(
         ctx.closePath();
     };
 
-    // Gradient: primary character color at core -> secondary (slightly maze-tinted) toward outer edge
+    // 径向渐变：中心为角色主色 -> 外缘逐渐过渡到微混迷宫主色的副色
     const gx = cx - baseR * (0.12 + rng() * 0.12);
     const gy = cy - baseR * (0.12 + rng() * 0.12);
     const grad = ctx.createRadialGradient(gx, gy, baseR * 0.08, cx, cy, baseR * 1.18);
@@ -116,7 +116,7 @@ function createPaintTexture(
     grad.addColorStop(0.84, rgba(secondary, 0.96, 0.9));
     grad.addColorStop(1, rgba(secondary, 0.86, 0.82));
 
-    // Soft outer feather for anti-aliased paint edge
+    // 柔和的外圈羽化，形成抗锯齿的颜料边缘
     ctx.save();
     ctx.filter = 'blur(1.2px)';
     traceBlob(1.02);
@@ -128,7 +128,7 @@ function createPaintTexture(
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Small satellite droplets around the main splat
+    // 主斑点周围散布的小卫星液滴
     const dropletCount = isLarge ? 3 : 2;
     for (let i = 0; i < dropletCount; i++) {
         const ang = rng() * Math.PI * 2;
@@ -145,7 +145,7 @@ function createPaintTexture(
         ctx.fill();
     }
 
-    // Large puddles get a glossy wet-paint specular sheen on the upper-left lobe
+    // 较大颜料滩在左上方瓣膜处添加湿润光泽高光
     if (isLarge) {
         ctx.save();
         ctx.translate(cx - baseR * 0.28, cy - baseR * 0.28);
@@ -161,7 +161,7 @@ function createPaintTexture(
         ctx.fill();
         ctx.restore();
 
-        // Tiny secondary highlight dot
+        // 细小的副高光圆点
         ctx.beginPath();
         ctx.arc(cx - baseR * 0.06, cy - baseR * 0.46, size * 0.022, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
@@ -192,11 +192,11 @@ function createPaintMaterial(texture: Texture, isLarge: boolean): StandardMateri
     mat.depthWrite = false;
     mat.useMetalness = false;
     if (isLarge) {
-        // Glossy wet specular highlight on larger puddles
+        // 较大颜料滩使用高光泽湿润镜面高光
         mat.gloss = 0.88;
         mat.specular = new Color(0.95, 0.95, 0.95);
     } else {
-        // Subtle satin finish on smaller drops
+        // 小液滴使用柔和缎面质感
         mat.gloss = 0.25;
         mat.specular = new Color(0.2, 0.2, 0.2);
     }
@@ -205,8 +205,7 @@ function createPaintMaterial(texture: Texture, isLarge: boolean): StandardMateri
 }
 
 /**
- * Leaves an intermittent, varied-size gradient paint trail on the maze floor
- * as the character walks.
+ * 在角色行走时沿迷宫地面留下间歇性的、大小不一的渐变颜料足迹轨迹。
  */
 export class PaintTrail {
     readonly root = new Entity('paint-trail');
@@ -300,7 +299,7 @@ export class PaintTrail {
         this.accumDist = 0;
         this.spawnDrop(x, z);
 
-        // Intermittent rhythm: short bursts of drops separated by occasional gaps
+        // 间歇性滴落节奏：短促的连续滴落与偶发留白交替
         this.burstRemaining--;
         if (this.burstRemaining <= 0) {
             this.burstRemaining = 1 + Math.floor(Math.random() * 3);
@@ -320,7 +319,7 @@ export class PaintTrail {
     private spawnDrop(x: number, z: number) {
         const palette = this.ensurePalette();
 
-        // Varied sizes: small droplets (~42%), medium splats (~34%), large glossy puddles (~24%)
+        // 大小分布：小液滴（~42%）、中斑点（~34%）、大光泽颜料滩（~24%）
         const roll = Math.random();
         const isLarge = roll > 0.76;
         let diameter: number;
@@ -340,7 +339,7 @@ export class PaintTrail {
         const jz = (Math.random() - 0.5) * 2 * jitterRadius;
         const aspect = 0.86 + Math.random() * 0.28;
         const yaw = Math.random() * 360;
-        // Tiny staggered height above floor (y = 0) to prevent z-fighting across all racers
+        // 相对于地面（y = 0）做极微小的错层抬高，避免多个角色重叠时产生 Z-fighting
         const y = 0.004 + (globalDropSerial % 32) * 0.00025;
         globalDropSerial++;
 
