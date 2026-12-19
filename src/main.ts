@@ -1058,11 +1058,8 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
                 continue;
             }
             let end = x;
-            while (
-                end + 1 < targetMaze.width &&
-                targetMaze.horizontal.has(`${end + 1},${y}`) &&
-                !excludedKeys?.has(`h:${end + 1},${y}`)
-            ) {
+            while (end + 1 < targetMaze.width) {
+                if (!targetMaze.horizontal.has(`${end + 1},${y}`) || excludedKeys?.has(`h:${end + 1},${y}`)) break;
                 end++;
             }
             addWallBox(
@@ -1090,11 +1087,8 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
                 continue;
             }
             let end = y;
-            while (
-                end + 1 < targetMaze.height &&
-                targetMaze.vertical.has(`${x},${end + 1}`) &&
-                !excludedKeys?.has(`v:${x},${end + 1}`)
-            ) {
+            while (end + 1 < targetMaze.height) {
+                if (!targetMaze.vertical.has(`${x},${end + 1}`) || excludedKeys?.has(`v:${x},${end + 1}`)) break;
                 end++;
             }
             addWallBox(
