@@ -397,16 +397,28 @@ class PlayerMover extends Script {
         }
 
         const p = this.entity.getPosition();
-        let px = p.x + this.velX * dt;
-        let pz = p.z + this.velZ * dt;
+        const moveX = this.velX * dt;
+        const moveZ = this.velZ * dt;
+        const moveDist = Math.hypot(moveX, moveZ);
+        // Substep horizontal movement so fast dashes can never tunnel past a wall's centerline.
+        const maxStep = Math.max(0.05, Math.min(this.collisionRadius, WALL_THICKNESS) * 0.5);
+        const steps = Math.max(1, Math.ceil(moveDist / maxStep));
+        const stepX = moveX / steps;
+        const stepZ = moveZ / steps;
+        let px = p.x;
+        let pz = p.z;
 
         // Resolve circle-vs-AABB collisions (2 passes for corners).
         // Near jump peak, the player clears interior walls; outer walls always block.
         const clearsInterior = this.posY >= WALL_HEIGHT - 0.18;
-        for (let pass = 0; pass < 2; pass++) {
-            for (const box of this.walls) {
-                if (clearsInterior && !box.isOuter) continue;
-                [px, pz] = resolveCircleAabb(px, pz, this.collisionRadius, box);
+        for (let step = 0; step < steps; step++) {
+            px += stepX;
+            pz += stepZ;
+            for (let pass = 0; pass < 2; pass++) {
+                for (const box of this.walls) {
+                    if (clearsInterior && !box.isOuter) continue;
+                    [px, pz] = resolveCircleAabb(px, pz, this.collisionRadius, box);
+                }
             }
         }
 
@@ -1045,7 +1057,35 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
     }
     wallBoxes.length = 0;
 
-    // Merge contiguous segments into single long boxes to keep the entity count down.
+    const hasH = (x: number, y: number) =>
+        x >= 0 &&
+        x < targetMaze.width &&
+        y >= 0 &&
+        y <= targetMaze.height &&
+        targetMaze.horizontal.has(`${x},${y}`) &&
+        !excludedKeys?.has(`h:${x},${y}`);
+    const hasV = (x: number, y: number) =>
+        x >= 0 &&
+        x <= targetMaze.width &&
+        y >= 0 &&
+        y < targetMaze.height &&
+        targetMaze.vertical.has(`${x},${y}`) &&
+        !excludedKeys?.has(`v:${x},${y}`);
+
+    const getRowZBand = (y: number): [number, number] => {
+        const isOuter = y === 0 || y === targetMaze.height;
+        const zShift = y === 0 ? -OUTER_WALL_OFFSET : y === targetMaze.height ? OUTER_WALL_OFFSET : 0;
+        const thickness = isOuter ? OUTER_WALL_THICKNESS : WALL_THICKNESS;
+        const centerZ = worldZ(y, targetMaze.height) - CELL / 2 + zShift;
+        return [centerZ - thickness / 2, centerZ + thickness / 2];
+    };
+
+    const outerLeftInnerX = worldX(0, targetMaze.width) - CELL / 2 + WALL_THICKNESS / 2;
+    const outerRightInnerX = worldX(targetMaze.width - 1, targetMaze.width) + CELL / 2 - WALL_THICKNESS / 2;
+
+    // Merge contiguous segments into single long boxes without overlapping at junctions
+    // to prevent coplanar z-fighting. Outer walls always stay solid; horizontal walls own
+    // intersections with vertical walls of the same tier.
     for (let y = 0; y <= targetMaze.height; y++) {
         const isOuter = y === 0 || y === targetMaze.height;
         const zShift = y === 0 ? -OUTER_WALL_OFFSET : y === targetMaze.height ? OUTER_WALL_OFFSET : 0;
@@ -1053,24 +1093,39 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
         const segMat = isOuter ? outerWallMaterial : wallMaterial;
         let x = 0;
         while (x < targetMaze.width) {
-            if (!targetMaze.horizontal.has(`${x},${y}`) || excludedKeys?.has(`h:${x},${y}`)) {
+            if (!hasH(x, y)) {
                 x++;
                 continue;
             }
             let end = x;
-            while (end + 1 < targetMaze.width) {
-                if (!targetMaze.horizontal.has(`${end + 1},${y}`) || excludedKeys?.has(`h:${end + 1},${y}`)) break;
+            while (end + 1 < targetMaze.width && hasH(end + 1, y)) {
                 end++;
             }
-            addWallBox(
-                mazeEntity,
-                segMat,
-                (worldX(x, targetMaze.width) + worldX(end, targetMaze.width)) / 2,
-                worldZ(y, targetMaze.height) - CELL / 2 + zShift,
-                (end - x + 1) * CELL + segThickness,
-                false,
-                isOuter,
-            );
+
+            let minX = worldX(x, targetMaze.width) - CELL / 2 - segThickness / 2;
+            let maxX = worldX(end, targetMaze.width) + CELL / 2 + segThickness / 2;
+            if (isOuter) {
+                const adjY = y === 0 ? 0 : targetMaze.height - 1;
+                if (x === 0 && hasV(0, adjY)) minX -= OUTER_WALL_OFFSET;
+                if (end + 1 === targetMaze.width && hasV(targetMaze.width, adjY)) maxX += OUTER_WALL_OFFSET;
+            } else {
+                if (x === 0 && (hasV(0, y - 1) || hasV(0, y))) minX = outerLeftInnerX;
+                if (end + 1 === targetMaze.width && (hasV(targetMaze.width, y - 1) || hasV(targetMaze.width, y))) {
+                    maxX = outerRightInnerX;
+                }
+            }
+
+            if (maxX > minX) {
+                addWallBox(
+                    mazeEntity,
+                    segMat,
+                    (minX + maxX) / 2,
+                    worldZ(y, targetMaze.height) - CELL / 2 + zShift,
+                    maxX - minX,
+                    false,
+                    isOuter,
+                );
+            }
             x = end + 1;
         }
     }
@@ -1080,26 +1135,40 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
         const xShift = x === 0 ? -OUTER_WALL_OFFSET : x === targetMaze.width ? OUTER_WALL_OFFSET : 0;
         const segThickness = isOuter ? OUTER_WALL_THICKNESS : WALL_THICKNESS;
         const segMat = isOuter ? outerWallMaterial : wallMaterial;
+        const blocksVerticalAt = (y: number) =>
+            isOuter
+                ? (y === 0 || y === targetMaze.height) && (hasH(x - 1, y) || hasH(x, y))
+                : hasH(x - 1, y) || hasH(x, y);
+
         let y = 0;
         while (y < targetMaze.height) {
-            if (!targetMaze.vertical.has(`${x},${y}`) || excludedKeys?.has(`v:${x},${y}`)) {
+            if (!hasV(x, y)) {
                 y++;
                 continue;
             }
             let end = y;
-            while (end + 1 < targetMaze.height) {
-                if (!targetMaze.vertical.has(`${x},${end + 1}`) || excludedKeys?.has(`v:${x},${end + 1}`)) break;
+            while (end + 1 < targetMaze.height && hasV(x, end + 1) && !blocksVerticalAt(end + 1)) {
                 end++;
             }
-            addWallBox(
-                mazeEntity,
-                segMat,
-                worldX(x, targetMaze.width) - CELL / 2 + xShift,
-                (worldZ(y, targetMaze.height) + worldZ(end, targetMaze.height)) / 2,
-                (end - y + 1) * CELL + segThickness,
-                true,
-                isOuter,
-            );
+
+            const minZ = blocksVerticalAt(y)
+                ? getRowZBand(y)[1]
+                : worldZ(y, targetMaze.height) - CELL / 2 - segThickness / 2;
+            const maxZ = blocksVerticalAt(end + 1)
+                ? getRowZBand(end + 1)[0]
+                : worldZ(end, targetMaze.height) + CELL / 2 + segThickness / 2;
+
+            if (maxZ > minZ) {
+                addWallBox(
+                    mazeEntity,
+                    segMat,
+                    worldX(x, targetMaze.width) - CELL / 2 + xShift,
+                    (minZ + maxZ) / 2,
+                    maxZ - minZ,
+                    true,
+                    isOuter,
+                );
+            }
             y = end + 1;
         }
     }
