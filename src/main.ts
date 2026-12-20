@@ -4,10 +4,14 @@ import {
     BLEND_ADDITIVE,
     BLEND_NONE,
     BLEND_NORMAL,
+    CULLFACE_NONE,
     Color,
     Entity,
     FOG_LINEAR,
     Layer,
+    Mesh,
+    MeshInstance,
+    PRIMITIVE_TRIANGLES,
     Script,
     StandardMaterial,
     type Texture,
@@ -232,7 +236,7 @@ class PlayerMover extends Script {
     propColliders: PropCollider[] = [];
     goalPos = new Vec3(0, 0, 0);
     onStep: ((cell: Cell) => void) | null = null;
-    onMoveTick: ((x: number, z: number, moving: boolean, onGround: boolean) => void) | null = null;
+    onMoveTick: ((x: number, z: number, moving: boolean, onGround: boolean, dashing: boolean) => void) | null = null;
     onReachGoal: (() => void) | null = null;
     onMoveStart: (() => void) | null = null;
     character: CartoonCharacterRig | null = null;
@@ -464,7 +468,7 @@ class PlayerMover extends Script {
         this.entity.setPosition(px, this.posY, pz);
 
         if (!this.won && !this.lost) {
-            this.onMoveTick?.(px, pz, moving, this.posY <= PLAYER_Y + 0.05);
+            this.onMoveTick?.(px, pz, moving, this.posY <= PLAYER_Y + 0.05, isDashing);
             const nextCell = this.worldToCell(px, pz);
             if (nextCell.x !== this.cell.x || nextCell.y !== this.cell.y) {
                 this.cell = nextCell;
@@ -879,7 +883,7 @@ moonHalo.setLocalScale(22.5, 22.5, 22.5);
 // Delicate tilted starlight rings around the moon (built from PlayCanvas box primitives)
 const buildStarRing = (name: string, radius: number, thickness: number, segments: number) => {
     const ring = new Entity(name);
-    const segLen = (2 * Math.PI * radius) / segments * 1.06;
+    const segLen = ((2 * Math.PI * radius) / segments) * 1.06;
     for (let i = 0; i < segments; i++) {
         const a = (i / segments) * Math.PI * 2;
         const seg = new Entity(`${name}_seg_${i}`);
@@ -1129,6 +1133,7 @@ hoverEdgeMat.diffuse = Color.BLACK;
 hoverEdgeMat.emissive = new Color(0.1, 0.1, 0.1);
 hoverEdgeMat.emissiveIntensity = 1.75;
 hoverEdgeMat.useFog = false;
+hoverEdgeMat.cull = CULLFACE_NONE;
 hoverEdgeMat.update();
 
 const hoverPathCoreMat = new StandardMaterial();
@@ -1137,6 +1142,7 @@ hoverPathCoreMat.diffuse = Color.BLACK;
 hoverPathCoreMat.emissive = new Color(1, 1, 1);
 hoverPathCoreMat.emissiveIntensity = 1.6;
 hoverPathCoreMat.useFog = false;
+hoverPathCoreMat.cull = CULLFACE_NONE;
 hoverPathCoreMat.update();
 
 const hoverArrowRoot = new Entity('hover_arrow');
@@ -1179,40 +1185,19 @@ const hoverPathRoot = new Entity('hover_shortest_path');
 hoverPathRoot.enabled = false;
 hoverIndicatorRoot.addChild(hoverPathRoot);
 
-interface PathDashSegment {
-    root: Entity;
-    outline: Entity;
-    core: Entity;
-}
-const hoverDashPool: PathDashSegment[] = [];
-
-function getOrCreateDashSegment(idx: number): PathDashSegment {
-    while (hoverDashPool.length <= idx) {
-        const root = new Entity(`hover_dash_${hoverDashPool.length}`);
-        const outline = new Entity('outline');
-        outline.addComponent('render', {
-            type: 'box',
-            material: hoverEdgeMat,
-            castShadows: false,
-            receiveShadows: false,
-        });
-        const core = new Entity('core');
-        core.addComponent('render', {
-            type: 'box',
-            material: hoverPathCoreMat,
-            castShadows: false,
-            receiveShadows: false,
-        });
-        root.addChild(outline);
-        root.addChild(core);
-        root.enabled = false;
-        hoverPathRoot.addChild(root);
-        hoverDashPool.push({ root, outline, core });
-    }
-    return hoverDashPool[idx];
-}
+const HOVER_PATH_DIRS: readonly Direction[] = ['north', 'east', 'south', 'west'];
+const hoverOutlineMesh = new Mesh(graphicsDevice);
+const hoverCoreMesh = new Mesh(graphicsDevice);
+const hoverOutlineMeshInstance = new MeshInstance(hoverOutlineMesh, hoverEdgeMat);
+const hoverCoreMeshInstance = new MeshInstance(hoverCoreMesh, hoverPathCoreMat);
+let hoverPathRenderAttached = false;
+let lastHoverMatKey = '';
 
 function updateHoverIndicatorMaterials(shirtColorHex: string) {
+    const matKey = `${styleParams.floorColor}|${shirtColorHex}`;
+    if (matKey === lastHoverMatKey) return;
+    lastHoverMatKey = matKey;
+
     const invBg = invertColorFromHex(styleParams.floorColor);
     hoverEdgeMat.emissive = invBg;
     hoverEdgeMat.update();
@@ -1233,16 +1218,60 @@ function updateHoverIndicatorMaterials(shirtColorHex: string) {
     hoverPathCoreMat.update();
 }
 
+function appendHorizontalQuad(
+    positions: number[],
+    normals: number[],
+    indices: number[],
+    cx: number,
+    y: number,
+    cz: number,
+    fx: number,
+    fz: number,
+    rx: number,
+    rz: number,
+    halfWidth: number,
+    halfLen: number,
+) {
+    const base = positions.length / 3;
+    const wx = rx * halfWidth;
+    const wz = rz * halfWidth;
+    const lx = fx * halfLen;
+    const lz = fz * halfLen;
+
+    positions.push(
+        cx - wx - lx,
+        y,
+        cz - wz - lz,
+        cx + wx - lx,
+        y,
+        cz + wz - lz,
+        cx + wx + lx,
+        y,
+        cz + wz + lz,
+        cx - wx + lx,
+        y,
+        cz - wz + lz,
+    );
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+}
+
 function rebuildHoverShortestPath(startX: number, startY: number, shirtColorHex: string) {
     updateHoverIndicatorMaterials(shirtColorHex);
 
     const goalX = size - 1;
     const goalY = size - 1;
-    const dirs: Direction[] = ['north', 'east', 'south', 'west'];
     let cx = startX;
     let cy = startY;
-    let used = 0;
+    let dashCount = 0;
     const maxSteps = size * size;
+
+    const outlinePos: number[] = [];
+    const outlineNorm: number[] = [];
+    const outlineIdx: number[] = [];
+    const corePos: number[] = [];
+    const coreNorm: number[] = [];
+    const coreIdx: number[] = [];
 
     for (let s = 0; s < maxSteps; s++) {
         if (cx === goalX && cy === goalY) break;
@@ -1250,7 +1279,7 @@ function rebuildHoverShortestPath(startX: number, startY: number, shirtColorHex:
         let nextX = -1;
         let nextY = -1;
         let bestDist = curDist;
-        for (const dir of dirs) {
+        for (const dir of HOVER_PATH_DIRS) {
             if (!canMove(maze, cx, cy, dir)) continue;
             const d = DIRECTION_DELTAS[dir];
             const nx = cx + d.dx;
@@ -1270,30 +1299,51 @@ function rebuildHoverShortestPath(startX: number, startY: number, shirtColorHex:
         const bz = worldZ(nextY, size);
         const midX = (ax + bx) * 0.5;
         const midZ = (az + bz) * 0.5;
-        const yawDeg = (Math.atan2(bx - ax, bz - az) * 180) / Math.PI;
-
-        // Two crisp dashes per cell step for a clean dashed-line look with inverted glowing edges
         const dx = bx - ax;
         const dz = bz - az;
+        const len = Math.hypot(dx, dz) || 1;
+        const fx = dx / len;
+        const fz = dz / len;
+        const rx = -fz;
+        const rz = fx;
+
+        // Two crisp dashes per cell step batched into single outline/core dynamic meshes
         for (const t of [-0.22, 0.22]) {
-            const seg = getOrCreateDashSegment(used++);
-            seg.root.enabled = true;
-            seg.root.setPosition(midX + dx * t, 0.028, midZ + dz * t);
-            seg.root.setLocalEulerAngles(0, yawDeg, 0);
-            seg.outline.setLocalScale(0.32, 0.014, 0.62);
-            seg.outline.setLocalPosition(0, 0, 0);
-            seg.core.setLocalScale(0.18, 0.022, 0.48);
-            seg.core.setLocalPosition(0, 0.008, 0);
+            const qx = midX + dx * t;
+            const qz = midZ + dz * t;
+            appendHorizontalQuad(outlinePos, outlineNorm, outlineIdx, qx, 0.03, qz, fx, fz, rx, rz, 0.16, 0.31);
+            appendHorizontalQuad(corePos, coreNorm, coreIdx, qx, 0.036, qz, fx, fz, rx, rz, 0.09, 0.24);
+            dashCount++;
         }
 
         cx = nextX;
         cy = nextY;
     }
 
-    for (let i = used; i < hoverDashPool.length; i++) {
-        hoverDashPool[i].root.enabled = false;
+    if (dashCount === 0) {
+        hoverPathRoot.enabled = false;
+        return;
     }
-    hoverPathRoot.enabled = used > 0;
+
+    hoverOutlineMesh.setPositions(new Float32Array(outlinePos));
+    hoverOutlineMesh.setNormals(new Float32Array(outlineNorm));
+    hoverOutlineMesh.setIndices(new Uint16Array(outlineIdx));
+    hoverOutlineMesh.update(PRIMITIVE_TRIANGLES);
+
+    hoverCoreMesh.setPositions(new Float32Array(corePos));
+    hoverCoreMesh.setNormals(new Float32Array(coreNorm));
+    hoverCoreMesh.setIndices(new Uint16Array(coreIdx));
+    hoverCoreMesh.update(PRIMITIVE_TRIANGLES);
+
+    if (!hoverPathRenderAttached) {
+        hoverPathRoot.addComponent('render', {
+            meshInstances: [hoverOutlineMeshInstance, hoverCoreMeshInstance],
+            castShadows: false,
+            receiveShadows: false,
+        });
+        hoverPathRenderAttached = true;
+    }
+    hoverPathRoot.enabled = true;
 }
 
 function clearHoverIndicators() {
@@ -1958,7 +2008,7 @@ function spawnCharactersAndStartMatch(goalPos: Vec3) {
             bodyType: CharacterParams['bodyType'];
             shirtColor: string;
         }> = [];
-        const perRacerMaxDrops = Math.max(120, Math.floor(600 / Math.max(1, activeSpectateCount)));
+        const perRacerMaxDrops = Math.max(80, Math.floor(480 / Math.max(1, activeSpectateCount)));
 
         for (const racer of spectateRacers) {
             if (racer.index >= activeSpectateCount) {
@@ -2453,8 +2503,10 @@ function applyMazeStyleHex(rawHex: string): boolean {
         sunRayMat.update();
     }
 
+    paintTrail.setNightMode(isNight);
     for (const racer of spectateRacers) {
         racer.character?.setFlashlight(params.flashlightEnabled, params.flashlightColor, params.flashlightIntensity);
+        racer.paintTrail.setNightMode(isNight);
         racer.paintTrail.setPalette(racer.params.shirtColor, params.wallColor);
     }
     if (appMode === 'lab') {
@@ -2534,6 +2586,8 @@ interface SpectateRacer {
     headAnchor: Entity;
     headRig: CartoonCharacterRig | null;
     headCamera: Entity;
+    headRectVec: Vec4;
+    lastHeadRectKey: string;
     runner: MazeAIRunner;
     paintTrail: PaintTrail;
     assignedBot: MazeAIController | null;
@@ -2581,6 +2635,19 @@ function updateSpectateStatus(thought = '') {
     hud.setStatus(`观战 ${activeSpectateCount}小人竞速 [${activeBotName}] · 已通关 ${spectateCleared} 关${suffix}`);
 }
 
+function getDisplayedSteps(leadingIdx = -1): number {
+    if (appMode !== 'spectate') return steps;
+    const idx =
+        selectedSpectateRacerIndex !== null && selectedSpectateRacerIndex < activeSpectateCount
+            ? selectedSpectateRacerIndex
+            : spectateWinnerIndex >= 0
+              ? spectateWinnerIndex
+              : leadingIdx >= 0
+                ? leadingIdx
+                : 0;
+    return spectateRacers[idx]?.walkedSteps ?? steps;
+}
+
 function handleRacerReachGoal(racerIndex: number) {
     if (won) return;
 
@@ -2609,7 +2676,7 @@ function handleRacerReachGoal(racerIndex: number) {
             );
             hud.setStats({
                 timeSeconds: elapsed,
-                steps,
+                steps: getDisplayedSteps(),
                 solutionSteps: maze.solutionSteps,
                 cleared: spectateCleared,
             });
@@ -2684,7 +2751,7 @@ function handleRacerReachGoal(racerIndex: number) {
     }
     hud.setStats({
         timeSeconds: elapsed,
-        steps,
+        steps: getDisplayedSteps(),
         solutionSteps: maze.solutionSteps,
         cleared: spectateCleared,
     });
@@ -2780,6 +2847,8 @@ function initSpectateRacers() {
         headAnchor: stage0.headAnchor,
         headRig: stage0.headRig,
         headCamera: stage0.headCamera,
+        headRectVec: new Vec4(),
+        lastHeadRectKey: '',
         runner: null as unknown as MazeAIRunner,
         paintTrail,
         assignedBot: null,
@@ -2821,6 +2890,8 @@ function initSpectateRacers() {
             headAnchor: stage.headAnchor,
             headRig: stage.headRig,
             headCamera: stage.headCamera,
+            headRectVec: new Vec4(),
+            lastHeadRectKey: '',
             runner: null as unknown as MazeAIRunner,
             paintTrail: racerPaintTrail,
             assignedBot: null,
@@ -2829,8 +2900,8 @@ function initSpectateRacers() {
             walkedSteps: 0,
         };
         racer.runner = createRacerRunner(racer);
-        extraMover.onMoveTick = (x, z, moving, onGround) => {
-            racer.paintTrail.recordStep(x, z, moving, onGround);
+        extraMover.onMoveTick = (x, z, moving, onGround, dashing) => {
+            racer.paintTrail.recordStep(x, z, moving, onGround, dashing);
         };
         extraMover.onStep = () => {
             racer.walkedSteps++;
@@ -2894,8 +2965,23 @@ diceOverlay.setHandlers(
             selection.params ??
             characterParamsFromHex(hashKeyToHex(selection.bot.id), selection.bot.bodyType ?? 'normal');
         applyRacerParams(racer, nextParams);
-        if (appMode === 'spectate') {
-            newGame(size, layoutHex);
+        racer.mover.dashCooldownMultiplier = getBodyTypeTraits(selection.bot.bodyType).dashCooldownMultiplier;
+        if (appMode === 'spectate' && !won && !introActive && index < activeSpectateCount) {
+            racer.runner.stop();
+            racer.label = racer.customName;
+            racer.botName = selection.bot.name;
+            racer.thought = '';
+            diceOverlay.updateRacerMeta(index, {
+                name: racer.label,
+                personality: selection.bot.personality || '标准探索',
+            });
+            if (!spectateFinishOrder.includes(index)) {
+                racer.runner.start(selection.bot);
+            }
+            if (hoveredSpectateRacerIndex === index) {
+                lastHoverPathKey = '';
+            }
+            updateSpectateStatus(`${racer.label} 已由 ${racer.botName} 接管`);
         }
     },
     (index) => {
@@ -2947,8 +3033,8 @@ diceOverlay.setHandlers(
 mover.onMoveStart = () => {
     if (!won) started = true;
 };
-mover.onMoveTick = (x, z, moving, onGround) => {
-    paintTrail.recordStep(x, z, moving, onGround);
+mover.onMoveTick = (x, z, moving, onGround, dashing) => {
+    paintTrail.recordStep(x, z, moving, onGround, dashing);
 };
 mover.onStep = () => {
     steps++;
@@ -2957,7 +3043,7 @@ mover.onStep = () => {
     }
     hud.setStats({
         timeSeconds: elapsed,
-        steps,
+        steps: getDisplayedSteps(),
         solutionSteps: maze.solutionSteps,
         cleared: spectateCleared,
     });
@@ -3042,6 +3128,10 @@ function setGameEntitiesVisible(visible: boolean) {
     paintTrailsRoot.enabled = visible;
     hoverIndicatorRoot.enabled = visible;
     mazeProps.root.enabled = visible;
+    if (!visible) {
+        hoveredSpectateRacerIndex = null;
+        clearHoverIndicators();
+    }
 }
 
 const spectateLineup = new SpectateLineup(app, graphicsDevice, cameraEntity, {
@@ -3151,6 +3241,7 @@ function enterMenu() {
     for (const racer of spectateRacers) {
         racer.paintTrail.clear();
     }
+    hoveredSpectateRacerIndex = null;
     clearHoverIndicators();
     mover.clearInputs();
     mover.enabled = false;
@@ -3254,6 +3345,8 @@ function startGameMode(nextMode: 'play' | 'spectate') {
     appMode = nextMode;
     ensureNonNightOnFirstEntry(nextMode);
     spectateCleared = 0;
+    hoveredSpectateRacerIndex = null;
+    clearHoverIndicators();
     spectateLineup.close();
     startScene.setActive(false);
     setGameEntitiesVisible(true);
@@ -3491,21 +3584,31 @@ app.on('update', (dt: number) => {
         return;
     }
 
+    let spectateLeadingIndex = -1;
     if (appMode === 'spectate') {
         const vw = Math.max(1, window.innerWidth);
         const vh = Math.max(1, window.innerHeight);
         const nowSec = performance.now() * 0.001;
+        const nowMs = nowSec * 1000;
 
-        let leadingIndex = -1;
+        // Read all card/head layout rects in one batch before any DOM writes to prevent layout thrashing
+        diceOverlay.refreshHeadRectsIfNeeded(nowMs);
+
         let leadingDist = Infinity;
+        let leadingEuclid = Infinity;
         if (!won) {
+            const gx = mover.goalPos.x;
+            const gz = mover.goalPos.z;
             for (const racer of spectateRacers) {
                 if (racer.index >= activeSpectateCount || racer.mover.won || racer.mover.lost) continue;
                 const cell = racer.mover.cell;
                 const dist = goalDistMap[cell.y * size + cell.x] ?? Infinity;
-                if (dist < leadingDist) {
+                const pos = racer.entity.getPosition();
+                const euclid = Math.hypot(pos.x - gx, pos.z - gz);
+                if (dist < leadingDist || (dist === leadingDist && euclid < leadingEuclid)) {
                     leadingDist = dist;
-                    leadingIndex = racer.index;
+                    leadingEuclid = euclid;
+                    spectateLeadingIndex = racer.index;
                 }
             }
         }
@@ -3522,12 +3625,16 @@ app.on('update', (dt: number) => {
             const rect = diceOverlay.getHeadRect(racer.index);
             if (rect && rect.width > 4 && rect.height > 4 && racer.headCamera.camera) {
                 racer.headCamera.enabled = true;
-                racer.headCamera.camera.rect = new Vec4(
-                    rect.left / vw,
-                    (vh - rect.bottom) / vh,
-                    rect.width / vw,
-                    rect.height / vh,
-                );
+                const rx = rect.left / vw;
+                const ry = (vh - rect.bottom) / vh;
+                const rw = rect.width / vw;
+                const rh = rect.height / vh;
+                const rectKey = `${rx.toFixed(4)}|${ry.toFixed(4)}|${rw.toFixed(4)}|${rh.toFixed(4)}`;
+                if (rectKey !== racer.lastHeadRectKey) {
+                    racer.lastHeadRectKey = rectKey;
+                    racer.headRectVec.set(rx, ry, rw, rh);
+                    racer.headCamera.camera.rect = racer.headRectVec;
+                }
             } else {
                 racer.headCamera.enabled = false;
             }
@@ -3568,9 +3675,10 @@ app.on('update', (dt: number) => {
                 actionText,
                 racer.walkedSteps,
                 remaining,
+                maze.solutionSteps,
                 outcome,
-                !won && racer.index === leadingIndex,
-                nowSec * 1000,
+                !won && racer.index === spectateLeadingIndex,
+                nowMs,
             );
         }
 
@@ -3581,8 +3689,12 @@ app.on('update', (dt: number) => {
                 const pos = hovered.entity.getPosition();
                 const headTopY = 1.48 * hovered.params.heightScale;
                 hoverArrowRoot.enabled = true;
-                hoverArrowRoot.setPosition(pos.x, pos.y + headTopY + 0.3 + Math.sin(nowSec * 6) * 0.1, pos.z);
-                hoverArrowRoot.setLocalEulerAngles(0, (nowSec * 90) % 360, 0);
+                if (!spectatePaused) {
+                    hoverArrowRoot.setPosition(pos.x, pos.y + headTopY + 0.3 + Math.sin(nowSec * 6) * 0.1, pos.z);
+                    hoverArrowRoot.setLocalEulerAngles(0, (nowSec * 90) % 360, 0);
+                } else {
+                    hoverArrowRoot.setPosition(pos.x, pos.y + headTopY + 0.3, pos.z);
+                }
 
                 const cell = hovered.mover.cell;
                 const key = `${hovered.index}|${cell.x},${cell.y}|${layoutHex}|${styleParams.floorColor}|${hovered.params.shirtColor}`;
@@ -3597,27 +3709,20 @@ app.on('update', (dt: number) => {
             clearHoverIndicators();
         }
         if (cameraRig.follow) {
-            const activeRacers = spectateRacers.slice(0, activeSpectateCount);
             const targetRacer =
                 selectedSpectateRacerIndex !== null && selectedSpectateRacerIndex < activeSpectateCount
                     ? spectateRacers[selectedSpectateRacerIndex]
                     : spectateWinnerIndex >= 0
                       ? spectateRacers[spectateWinnerIndex]
-                      : activeRacers.reduce((best, cur) => {
-                            const bestDist = Math.hypot(
-                                best.entity.getPosition().x - mover.goalPos.x,
-                                best.entity.getPosition().z - mover.goalPos.z,
-                            );
-                            const curDist = Math.hypot(
-                                cur.entity.getPosition().x - mover.goalPos.x,
-                                cur.entity.getPosition().z - mover.goalPos.z,
-                            );
-                            return curDist < bestDist ? cur : best;
-                        }, activeRacers[0]);
-            cameraRig.player = targetRacer.entity;
-            cameraRig.mover = targetRacer.mover;
-            if (cameraRig.firstPerson) {
-                targetRacer.character?.setFlashlightPitch(cameraRig.firstPersonPitch);
+                      : spectateLeadingIndex >= 0
+                        ? spectateRacers[spectateLeadingIndex]
+                        : spectateRacers[0];
+            if (targetRacer) {
+                cameraRig.player = targetRacer.entity;
+                cameraRig.mover = targetRacer.mover;
+                if (cameraRig.firstPerson) {
+                    targetRacer.character?.setFlashlightPitch(cameraRig.firstPersonPitch);
+                }
             }
         }
         if (won) {
@@ -3649,7 +3754,7 @@ app.on('update', (dt: number) => {
         lastShownTenth = tenth;
         hud.setStats({
             timeSeconds: elapsed,
-            steps,
+            steps: getDisplayedSteps(spectateLeadingIndex),
             solutionSteps: maze.solutionSteps,
             cleared: spectateCleared,
         });

@@ -61,6 +61,10 @@ interface RacerSlotDom {
     progressFill: HTMLDivElement;
     lastProgressKey: string;
     lastProgressUpdateMs: number;
+    cachedHeadRect: DOMRect | null;
+    lastActionText: string;
+    lastOutcome: 'playing' | 'won' | 'lost' | '';
+    lastIsLeading: boolean;
     hideTimer: number | null;
 }
 
@@ -76,6 +80,9 @@ export class DiceOverlay {
     private onRacerStyleChange: ((index: number, hex: string, bodyType: BodyType) => void) | null = null;
     private onHoverRacer: ((index: number | null) => void) | null = null;
     private hoveredIndex: number | null = null;
+    private headRectsDirty = true;
+    private headRectRefreshUntilMs = 0;
+    private cachedOverlayRect: DOMRect | null = null;
 
     constructor(options?: {
         getRegisteredBots?: () => MazeAIController[];
@@ -215,6 +222,10 @@ export class DiceOverlay {
                 progressFill: card.querySelector('.dice-progress-fill') as HTMLDivElement,
                 lastProgressKey: '',
                 lastProgressUpdateMs: 0,
+                cachedHeadRect: null,
+                lastActionText: '',
+                lastOutcome: '',
+                lastIsLeading: false,
                 hideTimer: null,
             };
 
@@ -289,19 +300,35 @@ export class DiceOverlay {
         });
 
         this.root.addEventListener('scroll', () => {
+            this.markHeadRectsDirty(0);
             if (this.openSlotIndex !== null) {
                 this.positionPopover(this.slots[this.openSlotIndex]);
             }
         });
 
         window.addEventListener('resize', () => {
+            this.markHeadRectsDirty(0);
             if (this.openSlotIndex !== null) {
                 this.positionPopover(this.slots[this.openSlotIndex]);
             }
         });
 
+        if (typeof ResizeObserver !== 'undefined') {
+            const resizeObserver = new ResizeObserver(() => {
+                this.markHeadRectsDirty(0);
+            });
+            resizeObserver.observe(this.root);
+        }
+
         document.body.append(this.root);
         this.setVisible(false);
+    }
+
+    private markHeadRectsDirty(transitionMs = 0) {
+        this.headRectsDirty = true;
+        if (transitionMs > 0) {
+            this.headRectRefreshUntilMs = Math.max(this.headRectRefreshUntilMs, performance.now() + transitionMs);
+        }
     }
 
     setHandlers(
@@ -323,6 +350,7 @@ export class DiceOverlay {
         for (let i = 0; i < this.slots.length; i++) {
             this.slots[i].card.classList.toggle('is-selected', index === i);
         }
+        this.markHeadRectsDirty(260);
     }
 
     setVisible(visible: boolean) {
@@ -332,14 +360,42 @@ export class DiceOverlay {
                 this.hoveredIndex = null;
                 this.onHoverRacer?.(null);
             }
+        } else {
+            this.markHeadRectsDirty(320);
         }
         this.root.classList.toggle('is-visible', visible);
     }
 
+    refreshHeadRectsIfNeeded(nowMs = performance.now()): void {
+        if (!this.headRectsDirty && nowMs >= this.headRectRefreshUntilMs) return;
+        this.cachedOverlayRect = this.root.getBoundingClientRect();
+        for (const slot of this.slots) {
+            if (slot.card.style.display === 'none') {
+                slot.cachedHeadRect = null;
+                continue;
+            }
+            slot.cachedHeadRect = slot.headWindow.getBoundingClientRect();
+        }
+        this.headRectsDirty = false;
+    }
+
     getHeadRect(index: number): DOMRect | null {
         const slot = this.slots[index];
-        if (!slot) return null;
-        return slot.headWindow.getBoundingClientRect();
+        if (!slot || slot.card.style.display === 'none' || !slot.cachedHeadRect) return null;
+        const rect = slot.cachedHeadRect;
+        const overlayRect = this.cachedOverlayRect;
+        if (overlayRect && (rect.bottom <= overlayRect.top + 4 || rect.top >= overlayRect.bottom - 4)) {
+            return null;
+        }
+        return rect;
+    }
+
+    updateRacerMeta(index: number, meta: { name: string; personality: string }) {
+        const slot = this.slots[index];
+        if (!slot) return;
+        slot.title.textContent = meta.name;
+        slot.personality.textContent = `性格：${meta.personality || '标准探索'}`;
+        this.markHeadRectsDirty(120);
     }
 
     resetAll(metas: readonly RacerPanelMeta[]) {
@@ -368,6 +424,9 @@ export class DiceOverlay {
             slot.progressFill.style.width = '0%';
             slot.lastProgressKey = '';
             slot.lastProgressUpdateMs = 0;
+            slot.lastActionText = '准备出发…';
+            slot.lastOutcome = 'playing';
+            slot.lastIsLeading = false;
             if (meta.hex) {
                 slot.currentHex = meta.hex;
                 slot.hexInput.value = meta.hex;
@@ -383,6 +442,7 @@ export class DiceOverlay {
             slot.card.classList.remove('is-rolling', 'is-landed', 'is-winner', 'is-loser', 'is-leading');
             slot.result.textContent = '未掷骰';
         }
+        this.markHeadRectsDirty(260);
     }
 
     syncRacerAppearance(index: number, hex: string, bodyType: BodyType, shirtColor: string) {
@@ -402,18 +462,29 @@ export class DiceOverlay {
         actionText: string,
         walkedSteps: number,
         remainingSteps: number,
+        solutionSteps: number,
         outcome: 'playing' | 'won' | 'lost',
         isLeading = false,
         nowMs = performance.now(),
     ) {
         const slot = this.slots[index];
         if (!slot) return;
-        slot.action.textContent = actionText;
-        slot.card.classList.toggle('is-winner', outcome === 'won');
-        slot.card.classList.toggle('is-loser', outcome === 'lost');
-        slot.card.classList.toggle('is-leading', outcome === 'playing' && isLeading);
+        if (actionText !== slot.lastActionText) {
+            slot.lastActionText = actionText;
+            slot.action.textContent = actionText;
+        }
+        if (outcome !== slot.lastOutcome) {
+            slot.lastOutcome = outcome;
+            slot.card.classList.toggle('is-winner', outcome === 'won');
+            slot.card.classList.toggle('is-loser', outcome === 'lost');
+        }
+        const nextLeading = outcome === 'playing' && isLeading;
+        if (nextLeading !== slot.lastIsLeading) {
+            slot.lastIsLeading = nextLeading;
+            slot.card.classList.toggle('is-leading', nextLeading);
+        }
 
-        const key = `${walkedSteps}|${remainingSteps}|${outcome}`;
+        const key = `${walkedSteps}|${remainingSteps}|${solutionSteps}|${outcome}`;
         if (key === slot.lastProgressKey) return;
         // Throttle non-terminal progress updates (~150ms) to avoid excessive DOM/layout churn
         if (outcome === 'playing' && remainingSteps > 0 && nowMs - slot.lastProgressUpdateMs < 150) {
@@ -427,8 +498,8 @@ export class DiceOverlay {
             slot.progressPct.textContent = '100%';
             slot.progressFill.style.width = '100%';
         } else {
-            const total = Math.max(1, walkedSteps + remainingSteps);
-            const pct = Math.max(0, Math.min(100, (walkedSteps / total) * 100));
+            const denom = Math.max(1, solutionSteps);
+            const pct = Math.max(0, Math.min(100, ((denom - remainingSteps) / denom) * 100));
             slot.progressLabel.textContent = `已走 ${walkedSteps} 步 · 距终点 ${remainingSteps} 步`;
             slot.progressPct.textContent = `${Math.round(pct)}%`;
             slot.progressFill.style.width = `${pct.toFixed(1)}%`;
@@ -453,6 +524,7 @@ export class DiceOverlay {
         slot.card.classList.remove('is-landed');
         slot.card.classList.add('is-rolling');
         slot.result.textContent = '掷骰中 (2.0s)…';
+        this.markHeadRectsDirty(260);
     }
 
     finishRoll(index: number, result: DiceResult) {
@@ -461,6 +533,7 @@ export class DiceOverlay {
         this.updateLuck(slot, result.luckPercent);
         slot.card.classList.remove('is-rolling');
         slot.card.classList.add('is-landed');
+        this.markHeadRectsDirty(260);
         const dirText = result.direction ? DIR_LABEL[result.direction] : '死胡同';
         const optText = result.options.length >= 2 ? `${result.options.length}选1` : '单路';
         slot.result.textContent = `${optText} → ${dirText}`;
