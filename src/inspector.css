@@ -21,12 +21,16 @@
 }
 
 .inspector-hint kbd {
-    padding: 1px 5px;
+    display: inline-block;
+    min-width: 18px;
+    padding: 0 5px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
     border-radius: 4px;
-    background: #263247;
+    background: #2b3a54;
     color: #f8fafc;
+    text-align: center;
     font:
-        11px ui-monospace,
+        700 12px/1.4 ui-monospace,
         SFMono-Regular,
         Menlo,
         monospace;

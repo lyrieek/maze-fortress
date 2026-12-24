@@ -1,6 +1,7 @@
 import {
     ADDRESS_CLAMP_TO_EDGE,
     type AppBase,
+    BLEND_NORMAL,
     BoundingBox,
     type CameraComponent,
     Color,
@@ -28,9 +29,15 @@ const CARD_D = 0.08;
 const GRID_COLS = 3;
 const GAP_X = 0.28;
 const GAP_Y = 0.22;
+const GRID_TOTAL_W = GRID_COLS * CARD_W + (GRID_COLS - 1) * GAP_X; // 8.54
 const CAM_Z = 10.4;
-const VIEWPORT_TOP_Y = 2.58;
-const VIEWPORT_BOTTOM_Y = -3.02;
+const VIEWPORT_TOP_Y = 2.56;
+const VIEWPORT_BOTTOM_Y = -2.56;
+const CARD_ROW_TOP_Y = 1.76;
+const SCROLL_TRACK_H = VIEWPORT_TOP_Y - VIEWPORT_BOTTOM_Y - 0.16;
+const CARD_CLIP_HALF_H = VIEWPORT_TOP_Y * (CAM_Z / (CAM_Z - 0.88));
+
+const TALL_HEADGEARS = new Set(['bunnyEars', 'wizardHat', 'topHat', 'antenna']);
 
 export interface ApprovedRacerEntry {
     key: string;
@@ -49,6 +56,7 @@ interface Button3D {
     size: Vec3;
     box: BoundingBox;
     mat: StandardMaterial;
+    slabMat: StandardMaterial;
     tex: Texture;
     canvas: HTMLCanvasElement;
     disabled: boolean;
@@ -186,25 +194,70 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
     ctx.closePath();
 }
 
+function tokenizeForWrap(text: string): string[] {
+    const tokens: string[] = [];
+    let asciiBuf = '';
+    for (const ch of text) {
+        if (/[A-Za-z0-9*_.-]/.test(ch)) {
+            asciiBuf += ch;
+        } else {
+            if (asciiBuf) {
+                tokens.push(asciiBuf);
+                asciiBuf = '';
+            }
+            tokens.push(ch);
+        }
+    }
+    if (asciiBuf) tokens.push(asciiBuf);
+    return tokens;
+}
+
 function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+    const tokens = tokenizeForWrap(text);
     const lines: string[] = [];
     let current = '';
-    for (const ch of text) {
-        const next = current + ch;
+    let idx = 0;
+
+    while (idx < tokens.length) {
+        const token = tokens[idx];
+        // Don't start a new line with a space
+        if (current === '' && token === ' ') {
+            idx++;
+            continue;
+        }
+        const next = current + token;
         if (ctx.measureText(next).width > maxWidth && current.length > 0) {
-            lines.push(current);
-            current = ch;
+            lines.push(current.trimEnd());
+            current = '';
             if (lines.length >= maxLines) break;
         } else {
             current = next;
+            idx++;
         }
     }
-    if (lines.length < maxLines && current.length > 0) {
-        lines.push(current);
-    } else if (lines.length === maxLines && current.length > 0) {
-        const last = lines[maxLines - 1];
-        lines[maxLines - 1] = last.slice(0, Math.max(0, last.length - 1)) + '…';
+
+    const remaining = tokens.slice(idx).join('').trim();
+    if (lines.length < maxLines && current.trim().length > 0) {
+        lines.push(current.trim());
+    } else if (lines.length === maxLines && (remaining.length > 0 || current.trim().length > 0)) {
+        let last = lines[maxLines - 1];
+        while (last.length > 1 && ctx.measureText(last + '…').width > maxWidth) {
+            last = last.slice(0, -1);
+        }
+        lines[maxLines - 1] = last.trimEnd() + '…';
     }
+
+    // Avoid tiny 1–2 char orphan on the second line when wrapping exactly 2 lines
+    if (lines.length === 2 && !lines[1].endsWith('…') && lines[1].length <= 2) {
+        const combined = lines[0] + lines[1];
+        const target = Math.floor(combined.length * 0.58);
+        const l1 = combined.slice(0, target);
+        const l2 = combined.slice(target);
+        if (ctx.measureText(l1).width <= maxWidth && ctx.measureText(l2).width <= maxWidth) {
+            return [l1, l2];
+        }
+    }
+
     return lines;
 }
 
@@ -224,54 +277,71 @@ function drawResumeCardCanvas(
 
     const bg = ctx.createLinearGradient(0, 0, W, H);
     if (approved) {
-        bg.addColorStop(0, '#134e4a');
-        bg.addColorStop(1, '#102e3a');
+        bg.addColorStop(0, '#13544e');
+        bg.addColorStop(1, '#102f3d');
     } else {
-        bg.addColorStop(0, '#243552');
-        bg.addColorStop(1, '#18253b');
+        bg.addColorStop(0, '#263959');
+        bg.addColorStop(1, '#192840');
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
     if (hovered) {
-        const sheen = ctx.createRadialGradient(W * 0.5, H * 0.25, 20, W * 0.5, H * 0.25, W * 0.65);
-        sheen.addColorStop(0, 'rgba(255,255,255,0.16)');
+        const sheen = ctx.createRadialGradient(W * 0.5, H * 0.25, 28, W * 0.5, H * 0.25, W * 0.65);
+        sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
         sheen.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = sheen;
         ctx.fillRect(0, 0, W, H);
     }
 
-    // Portrait alcove background (top-left)
-    const photoX = 24;
-    const photoY = 24;
-    const photoW = 166;
-    const photoH = 186;
+    // Portrait alcove background (top-left, sized to keep tall ears/hats cleanly inside)
+    const photoX = 28;
+    const photoY = 26;
+    const photoW = 228;
+    const photoH = 260;
     const alcoveGrad = ctx.createLinearGradient(photoX, photoY, photoX, photoY + photoH);
-    alcoveGrad.addColorStop(0, approved ? '#1f7a72' : '#324970');
-    alcoveGrad.addColorStop(1, approved ? '#0f3638' : '#1b2840');
+    alcoveGrad.addColorStop(0, approved ? '#2c9c91' : '#4a6b9e');
+    alcoveGrad.addColorStop(1, approved ? '#154d4e' : '#263c63');
     ctx.fillStyle = alcoveGrad;
-    roundRectPath(ctx, photoX, photoY, photoW, photoH, 16);
+    roundRectPath(ctx, photoX, photoY, photoW, photoH, 20);
     ctx.fill();
-    ctx.strokeStyle = approved ? 'rgba(94, 234, 212, 0.85)' : 'rgba(186, 208, 238, 0.45)';
-    ctx.lineWidth = 3;
+
+    // Soft radial backlight inside alcove so dark-skinned/dark-haired robots stand out crisply
+    const spot = ctx.createRadialGradient(
+        photoX + photoW / 2,
+        photoY + photoH * 0.48,
+        10,
+        photoX + photoW / 2,
+        photoY + photoH * 0.48,
+        photoW * 0.62,
+    );
+    spot.addColorStop(0, 'rgba(226, 240, 255, 0.34)');
+    spot.addColorStop(1, 'rgba(226, 240, 255, 0)');
+    ctx.fillStyle = spot;
+    roundRectPath(ctx, photoX, photoY, photoW, photoH, 20);
+    ctx.fill();
+
+    ctx.strokeStyle = approved ? 'rgba(94, 234, 212, 0.9)' : 'rgba(196, 218, 246, 0.55)';
+    ctx.lineWidth = 4;
     ctx.stroke();
 
-    const infoX = photoX + photoW + 22;
-    const infoW = W - infoX - 24;
+    const infoX = photoX + photoW + 24;
+    const infoW = W - infoX - 28;
 
-    const pillW = 122;
-    const pillH = 38;
-    const pillX = W - 24 - pillW;
-    const pillY = 24;
-    roundRectPath(ctx, pillX, pillY, pillW, pillH, 19);
-    ctx.fillStyle = approved ? 'rgba(16, 185, 129, 0.34)' : 'rgba(30, 44, 68, 0.9)';
+    // Single crisp approval status pill (no redundant bottom-right stamp)
+    const pillW = 152;
+    const pillH = 46;
+    const pillX = W - 28 - pillW;
+    const pillY = 26;
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 23);
+    ctx.fillStyle = approved ? 'rgba(16, 185, 129, 0.38)' : 'rgba(24, 38, 62, 0.92)';
     ctx.fill();
-    ctx.strokeStyle = approved ? '#5eead4' : 'rgba(186, 208, 238, 0.55)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = approved ? '#6ee7b7' : 'rgba(196, 218, 246, 0.6)';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    ctx.fillStyle = approved ? '#99f6e4' : '#e2ebf6';
-    ctx.font = '700 20px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillStyle = approved ? '#ccfbf1' : '#f1f5f9';
+    ctx.font = '800 24px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(approved ? '☑ 已批准' : '☐ 批准', pillX + pillW / 2, pillY + pillH / 2 + 1);
@@ -279,105 +349,91 @@ function drawResumeCardCanvas(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 30px "Microsoft YaHei", "PingFang SC", sans-serif';
-    const nameLines = wrapTextLines(ctx, displayName, infoW - pillW - 12, 2);
+    ctx.font = '800 38px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const nameLines = wrapTextLines(ctx, displayName, infoW - pillW - 14, 2);
     nameLines.forEach((line, i) => {
-        ctx.fillText(line, infoX, 26 + i * 36);
+        ctx.fillText(line, infoX, 28 + i * 44);
     });
 
-    const metaY = 26 + Math.max(1, nameLines.length) * 36 + 6;
+    const metaY = 28 + Math.max(1, nameLines.length) * 44 + 8;
     ctx.fillStyle = '#7dd3fc';
-    ctx.font = '600 20px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.font = '700 24px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.fillText(`by ${bot.author}`, infoX, metaY);
 
     const bodyText = bodyTypeLabel(bot.bodyType);
-    ctx.font = '600 18px "Microsoft YaHei", "PingFang SC", sans-serif';
-    const bodyBadgeW = Math.min(infoW, ctx.measureText(bodyText).width + 20);
-    const bodyBadgeY = metaY + 30;
-    roundRectPath(ctx, infoX, bodyBadgeY, bodyBadgeW, 28, 7);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.font = '700 22px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const bodyBadgeW = Math.min(infoW, ctx.measureText(bodyText).width + 26);
+    const bodyBadgeY = metaY + 38;
+    roundRectPath(ctx, infoX, bodyBadgeY, bodyBadgeW, 36, 9);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.fill();
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillText(bodyText, infoX + 10, bodyBadgeY + 4);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(bodyText, infoX + 13, bodyBadgeY + 6);
 
-    ctx.fillStyle = '#9fb3cc';
-    ctx.font = '600 17px ui-monospace, Consolas, monospace';
-    ctx.fillText(`ID: ${bot.id}`, infoX, bodyBadgeY + 36);
+    ctx.fillStyle = '#b4c8e4';
+    ctx.font = '600 20px ui-monospace, Consolas, monospace';
+    ctx.fillText(`ID: ${bot.id}`, infoX, bodyBadgeY + 46);
 
-    const sec1Y = 224;
-    roundRectPath(ctx, 24, sec1Y, W - 48, 74, 12);
-    ctx.fillStyle = 'rgba(20, 32, 52, 0.72)';
+    // Section 1: 性格档案 (allows 2 lines so long personalities never truncate awkwardly)
+    const sec1Y = 304;
+    roundRectPath(ctx, 28, sec1Y, W - 56, 104, 15);
+    ctx.fillStyle = 'rgba(16, 27, 45, 0.78)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(186, 208, 238, 0.24)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(186, 208, 238, 0.28)';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = '#b8cce6';
-    ctx.font = '700 16px "Microsoft YaHei", "PingFang SC", sans-serif';
-    ctx.fillText('性格档案', 38, sec1Y + 9);
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '700 19px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText('性格档案', 46, sec1Y + 11);
 
     ctx.fillStyle = '#fef08a';
-    ctx.font = '600 20px "Microsoft YaHei", "PingFang SC", sans-serif';
-    const pLines = wrapTextLines(ctx, personalityText, W - 76, 1);
-    ctx.fillText(pLines[0] ?? '', 38, sec1Y + 36);
-
-    const sec2Y = 308;
-    roundRectPath(ctx, 24, sec2Y, W - 48, 102, 12);
-    ctx.fillStyle = 'rgba(20, 32, 52, 0.72)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(186, 208, 238, 0.24)';
-    ctx.stroke();
-
-    ctx.fillStyle = '#b8cce6';
-    ctx.font = '700 16px "Microsoft YaHei", "PingFang SC", sans-serif';
-    ctx.fillText('战术履历', 38, sec2Y + 9);
-
-    ctx.fillStyle = '#e2ebf6';
-    ctx.font = '500 19px "Microsoft YaHei", "PingFang SC", sans-serif';
-    const descLines = wrapTextLines(ctx, bot.description, W - 76, 2);
-    descLines.forEach((line, i) => {
-        ctx.fillText(line, 38, sec2Y + 36 + i * 27);
+    ctx.font = '600 23px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const pLines = wrapTextLines(ctx, personalityText, W - 92, 2);
+    pLines.forEach((line, i) => {
+        ctx.fillText(line, 46, sec1Y + 38 + i * 30);
     });
 
+    // Section 2: 战术简介
+    const sec2Y = 420;
+    roundRectPath(ctx, 28, sec2Y, W - 56, 114, 15);
+    ctx.fillStyle = 'rgba(16, 27, 45, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(186, 208, 238, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '700 19px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText('战术简介', 46, sec2Y + 11);
+
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = '500 22px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const descLines = wrapTextLines(ctx, bot.description, W - 92, 2);
+    descLines.forEach((line, i) => {
+        ctx.fillText(line, 46, sec2Y + 41 + i * 32);
+    });
+
+    // Bottom stat chips spread cleanly across the card bottom
     const specs = [
         `视野 ${traits.frontVisionCells}格`,
         `指南针 ${traits.compassCostSeconds.toFixed(1)}s`,
         `冲刺CD ${(5 * traits.dashCooldownMultiplier).toFixed(2)}s`,
     ];
-    let specX = 24;
-    const specY = H - 52;
-    ctx.font = '600 17px "Microsoft YaHei", "PingFang SC", sans-serif';
+    let specX = 28;
+    const specY = H - 62;
+    ctx.font = '700 22px "Microsoft YaHei", "PingFang SC", sans-serif';
     for (const spec of specs) {
-        const sw = ctx.measureText(spec).width + 22;
-        roundRectPath(ctx, specX, specY, sw, 32, 8);
-        ctx.fillStyle = 'rgba(43, 62, 92, 0.92)';
+        const sw = ctx.measureText(spec).width + 32;
+        roundRectPath(ctx, specX, specY, sw, 42, 10);
+        ctx.fillStyle = approved ? 'rgba(18, 70, 68, 0.92)' : 'rgba(42, 62, 94, 0.94)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(186, 208, 238, 0.34)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = approved ? 'rgba(94, 234, 212, 0.5)' : 'rgba(186, 208, 238, 0.42)';
+        ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.fillStyle = '#d6e4f5';
-        ctx.fillText(spec, specX + 11, specY + 6);
-        specX += sw + 10;
-    }
-
-    if (approved) {
-        const badgeW = 158;
-        const badgeH = 34;
-        const badgeX = W - 24 - badgeW;
-        const badgeY = H - 53;
-        ctx.save();
-        roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 10);
-        ctx.fillStyle = 'rgba(16, 185, 129, 0.28)';
-        ctx.fill();
-        ctx.strokeStyle = '#5eead4';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        ctx.fillStyle = '#99f6e4';
-        ctx.font = '800 19px "Microsoft YaHei", "PingFang SC", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('已批准参战 ✓', badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
-        ctx.restore();
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillText(spec, specX + 16, specY + 8);
+        specX += sw + 14;
     }
 }
 
@@ -414,6 +470,8 @@ export class SpectateLineup {
     private pistolFlashEnt!: Entity;
     private pistolRingEnt!: Entity;
     private pistolFlashMat!: StandardMaterial;
+    private scrollTrackEnt!: Entity;
+    private scrollThumbEnt!: Entity;
 
     private buttons: Button3D[] = [];
     private items: RosterCard3D[] = [];
@@ -465,7 +523,11 @@ export class SpectateLineup {
         return this.active;
     }
 
-    private makeCanvasTexture(canvas: HTMLCanvasElement, intensity = 0.92): { tex: Texture; mat: StandardMaterial } {
+    private makeCanvasTexture(
+        canvas: HTMLCanvasElement,
+        intensity = 0.94,
+        transparent = false,
+    ): { tex: Texture; mat: StandardMaterial } {
         const tex = new Texture(this.graphicsDevice, {
             width: canvas.width,
             height: canvas.height,
@@ -485,6 +547,12 @@ export class SpectateLineup {
         mat.emissive = Color.WHITE;
         mat.emissiveMap = tex;
         mat.emissiveIntensity = intensity;
+        if (transparent) {
+            mat.opacityMap = tex;
+            mat.opacityMapChannel = 'a';
+            mat.blendType = BLEND_NORMAL;
+            mat.depthWrite = false;
+        }
         mat.update();
         return { tex, mat };
     }
@@ -497,12 +565,27 @@ export class SpectateLineup {
         const canvas = document.createElement('canvas');
         canvas.width = canvasW;
         canvas.height = canvasH;
-        const { tex, mat } = this.makeCanvasTexture(canvas);
+        const { tex, mat } = this.makeCanvasTexture(canvas, 0.96, true);
 
+        const slabMat = new StandardMaterial();
+        slabMat.diffuse = new Color().fromString(id === 'pistol' ? '#7c2d12' : '#162238');
+        slabMat.emissive = new Color().fromString(id === 'pistol' ? '#431407' : '#0f1829');
+        slabMat.emissiveIntensity = 0.6;
+        slabMat.update();
+
+        // Inset solid backing slab gives subtle depth without wrapping canvas texture onto top/side faces
         const boxEnt = new Entity(`lineup_btn_box_${id}`);
-        boxEnt.addComponent('render', { type: 'box', material: mat, castShadows: false, receiveShadows: false });
-        boxEnt.setLocalScale(size.x, size.y, size.z);
+        boxEnt.addComponent('render', { type: 'box', material: slabMat, castShadows: false, receiveShadows: false });
+        boxEnt.setLocalScale(size.x * 0.95, size.y * 0.84, size.z);
         root.addChild(boxEnt);
+
+        // Camera-facing rounded button face plane
+        const faceEnt = new Entity(`lineup_btn_face_${id}`);
+        faceEnt.addComponent('render', { type: 'plane', material: mat, castShadows: false, receiveShadows: false });
+        faceEnt.setLocalEulerAngles(90, 0, 0);
+        faceEnt.setLocalScale(size.x, 1, size.y);
+        faceEnt.setLocalPosition(0, 0, size.z * 0.5 + 0.005);
+        root.addChild(faceEnt);
 
         return {
             id,
@@ -511,6 +594,7 @@ export class SpectateLineup {
             size: size.clone(),
             box: new BoundingBox(pos.clone(), new Vec3(size.x * 0.5, size.y * 0.5, 0.25)),
             mat,
+            slabMat,
             tex,
             canvas,
             disabled: false,
@@ -519,27 +603,38 @@ export class SpectateLineup {
     }
 
     private build3DChrome(): void {
-        // Soft front fill light so 3D character busts stay nicely lit (cards have useLighting=false so text stays sharp)
+        // Brighter balanced front fill lights so 3D character busts (including dark tones) stay clearly lit
         const fillLight = new Entity('lineup_front_fill_light');
         fillLight.addComponent('light', {
             type: 'directional',
-            color: new Color().fromString('#eef2ff'),
-            intensity: 1.2,
+            color: new Color().fromString('#f4f7ff'),
+            intensity: 1.75,
             castShadows: false,
         });
-        fillLight.setLocalEulerAngles(18, -12, 0);
+        fillLight.setLocalEulerAngles(10, 4, 0);
         this.sceneRoot.addChild(fillLight);
 
         const rimLight = new Entity('lineup_warm_rim_light');
         rimLight.addComponent('light', {
             type: 'omni',
-            color: new Color().fromString('#ffe9c2'),
-            intensity: 1.5,
-            range: 26,
+            color: new Color().fromString('#fff2d9'),
+            intensity: 2.3,
+            range: 34,
             castShadows: false,
         });
-        rimLight.setLocalPosition(0, 2.5, 6.5);
+        rimLight.setLocalPosition(0, 1.5, 8.2);
         this.sceneRoot.addChild(rimLight);
+
+        const sideFillLight = new Entity('lineup_left_fill_light');
+        sideFillLight.addComponent('light', {
+            type: 'omni',
+            color: new Color().fromString('#dbeafe'),
+            intensity: 1.15,
+            range: 24,
+            castShadows: false,
+        });
+        sideFillLight.setLocalPosition(-4.8, 0.8, 5.5);
+        this.sceneRoot.addChild(sideFillLight);
 
         // 3D Backdrop Stage Wall (brighter slate-indigo studio backdrop)
         const bgMat = new StandardMaterial();
@@ -579,7 +674,7 @@ export class SpectateLineup {
             castShadows: false,
             receiveShadows: false,
         });
-        topDivider.setLocalScale(9.2, 0.025, 0.07);
+        topDivider.setLocalScale(GRID_TOTAL_W, 0.025, 0.07);
         topDivider.setLocalPosition(0, VIEWPORT_TOP_Y, 0.88);
         this.uiRoot.addChild(topDivider);
 
@@ -601,51 +696,92 @@ export class SpectateLineup {
             castShadows: false,
             receiveShadows: false,
         });
-        bottomDivider.setLocalScale(9.2, 0.025, 0.07);
+        bottomDivider.setLocalScale(GRID_TOTAL_W, 0.025, 0.07);
         bottomDivider.setLocalPosition(0, VIEWPORT_BOTTOM_Y, 0.88);
         this.uiRoot.addChild(bottomDivider);
 
-        // 3D Header Plaque (in front of top mask)
+        // Right-side 3D scrollbar track + thumb indicating scroll position
+        const scrollTrackMat = new StandardMaterial();
+        scrollTrackMat.useLighting = false;
+        scrollTrackMat.diffuse = Color.BLACK;
+        scrollTrackMat.emissive = new Color().fromString('#253754');
+        scrollTrackMat.emissiveIntensity = 0.9;
+        scrollTrackMat.update();
+
+        const scrollThumbMat = new StandardMaterial();
+        scrollThumbMat.useLighting = false;
+        scrollThumbMat.diffuse = Color.BLACK;
+        scrollThumbMat.emissive = new Color().fromString('#7dd3fc');
+        scrollThumbMat.emissiveIntensity = 0.95;
+        scrollThumbMat.update();
+
+        const scrollMidY = (VIEWPORT_TOP_Y + VIEWPORT_BOTTOM_Y) * 0.5;
+        this.scrollTrackEnt = new Entity('lineup_scroll_track');
+        this.scrollTrackEnt.addComponent('render', {
+            type: 'box',
+            material: scrollTrackMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        this.scrollTrackEnt.setLocalScale(0.06, SCROLL_TRACK_H, 0.04);
+        this.scrollTrackEnt.setLocalPosition(GRID_TOTAL_W * 0.5 + 0.24, scrollMidY, 0.9);
+        this.uiRoot.addChild(this.scrollTrackEnt);
+
+        this.scrollThumbEnt = new Entity('lineup_scroll_thumb');
+        this.scrollThumbEnt.addComponent('render', {
+            type: 'box',
+            material: scrollThumbMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        this.scrollThumbEnt.setLocalScale(0.075, SCROLL_TRACK_H * 0.72, 0.05);
+        this.scrollThumbEnt.setLocalPosition(GRID_TOTAL_W * 0.5 + 0.24, scrollMidY, 0.92);
+        this.uiRoot.addChild(this.scrollThumbEnt);
+
+        // 3D Header Plaque (aligned flush to the 3-column grid width, plane face avoids edge artifacts)
         this.headerCanvas = document.createElement('canvas');
         this.headerCanvas.width = 1280;
         this.headerCanvas.height = 148;
-        const hdr = this.makeCanvasTexture(this.headerCanvas);
+        const hdr = this.makeCanvasTexture(this.headerCanvas, 0.96, true);
         this.headerTex = hdr.tex;
         this.headerMat = hdr.mat;
 
         const headerEnt = new Entity('lineup_header_plaque');
         headerEnt.addComponent('render', {
-            type: 'box',
+            type: 'plane',
             material: this.headerMat,
             castShadows: false,
             receiveShadows: false,
         });
-        headerEnt.setLocalScale(8.8, 0.92, 0.08);
-        headerEnt.setLocalPosition(0, 3.68, 0.92);
+        headerEnt.setLocalEulerAngles(90, 0, 0);
+        headerEnt.setLocalScale(GRID_TOTAL_W, 1, 0.92);
+        headerEnt.setLocalPosition(0, 3.66, 0.94);
         this.uiRoot.addChild(headerEnt);
 
-        // Top quick-action buttons (balanced across the header width, in front of top mask)
+        // Top quick-action buttons aligned flush with grid left/right edges (-4.27 .. +4.27)
         this.buttons.push(
-            this.create3DButton('back', new Vec3(-3.68, 2.94, 0.96), new Vec3(1.42, 0.4, 0.08), 290, 82),
-            this.create3DButton('top3', new Vec3(1.24, 2.94, 0.96), new Vec3(1.72, 0.4, 0.08), 340, 82),
-            this.create3DButton('top6', new Vec3(2.86, 2.94, 0.96), new Vec3(1.24, 0.4, 0.08), 250, 82),
-            this.create3DButton('clear', new Vec3(4.02, 2.94, 0.96), new Vec3(0.88, 0.4, 0.08), 184, 82),
+            this.create3DButton('back', new Vec3(-3.55, 2.94, 0.96), new Vec3(1.44, 0.4, 0.07), 296, 82),
+            this.create3DButton('top3', new Vec3(0.92, 2.94, 0.96), new Vec3(1.82, 0.4, 0.07), 360, 82),
+            this.create3DButton('top6', new Vec3(2.59, 2.94, 0.96), new Vec3(1.24, 0.4, 0.07), 252, 82),
+            this.create3DButton('clear', new Vec3(3.81, 2.94, 0.96), new Vec3(0.92, 0.4, 0.07), 192, 82),
         );
 
-        // Bottom 3D Starting Pistol Launch Button (cleanly inside the footer bar, never blocking cards)
-        const pistolBtn = this.create3DButton('pistol', new Vec3(0, -3.62, 0.98), new Vec3(3.45, 0.68, 0.14), 660, 134);
+        // Bottom 3D Starting Pistol Launch Button (cleanly inside footer bar, zero top-edge texture bleed)
+        const pistolBtn = this.create3DButton('pistol', new Vec3(0, -3.44, 0.98), new Vec3(3.55, 0.68, 0.12), 700, 134);
         this.buttons.push(pistolBtn);
 
         // 3D Starting Pistol prop mounted on the left of the launch button
         this.pistolModelRoot = new Entity('starting_pistol_3d');
-        this.pistolModelRoot.setLocalPosition(-1.32, 0.02, 0.16);
+        this.pistolModelRoot.setLocalPosition(-1.35, 0.01, 0.16);
         pistolBtn.root.addChild(this.pistolModelRoot);
 
         const gunMetal = new StandardMaterial();
-        gunMetal.diffuse = new Color().fromString('#334155');
+        gunMetal.diffuse = new Color().fromString('#475569');
+        gunMetal.emissive = new Color().fromString('#1e293b');
+        gunMetal.emissiveIntensity = 0.55;
         gunMetal.useMetalness = true;
-        gunMetal.metalness = 0.7;
-        gunMetal.gloss = 0.75;
+        gunMetal.metalness = 0.35;
+        gunMetal.gloss = 0.65;
         gunMetal.update();
 
         const gunGold = new StandardMaterial();
@@ -753,7 +889,7 @@ export class SpectateLineup {
         const entries = buildSpectateRosterEntries(bots);
 
         const totalRows = Math.ceil(entries.length / GRID_COLS);
-        const topY = 1.62;
+        const topY = CARD_ROW_TOP_Y;
         this.maxScrollY = Math.max(0, (totalRows - 3) * (CARD_H + GAP_Y));
 
         entries.forEach((entry, index) => {
@@ -797,8 +933,24 @@ export class SpectateLineup {
         this.scrollY += (this.targetScrollY - this.scrollY) * (1 - Math.exp(-dt * 12));
         this.gridContainer.setLocalPosition(0, this.scrollY, 0);
 
-        const camX = this.pointerNormX * 0.18;
-        const camY = -this.pointerNormY * 0.08;
+        // Sync 3D scrollbar thumb position & visibility
+        const hasScroll = this.maxScrollY > 0.01;
+        this.scrollTrackEnt.enabled = hasScroll;
+        this.scrollThumbEnt.enabled = hasScroll;
+        if (hasScroll) {
+            const totalRows = Math.max(3, Math.ceil(this.items.length / GRID_COLS));
+            const thumbFrac = Math.min(1, 3 / totalRows);
+            const thumbH = Math.max(0.65, SCROLL_TRACK_H * thumbFrac);
+            const scrollMidY = (VIEWPORT_TOP_Y + VIEWPORT_BOTTOM_Y) * 0.5;
+            const travel = SCROLL_TRACK_H - thumbH;
+            const t = Math.max(0, Math.min(1, this.scrollY / this.maxScrollY));
+            const thumbY = scrollMidY + travel * 0.5 - t * travel;
+            this.scrollThumbEnt.setLocalScale(0.075, thumbH, 0.05);
+            this.scrollThumbEnt.setLocalPosition(GRID_TOTAL_W * 0.5 + 0.24, thumbY, 0.92);
+        }
+
+        const camX = this.pointerNormX * 0.14;
+        const camY = -this.pointerNormY * 0.03;
         this.cameraEntity.setPosition(camX, camY, CAM_Z);
         this.cameraEntity.lookAt(camX * 0.2, 0, 0);
 
@@ -828,9 +980,9 @@ export class SpectateLineup {
             item.box.center.set(item.baseX, worldY, item.liftZ);
             item.box.halfExtents.set(CARD_W * 0.5, CARD_H * 0.5, 0.22);
 
-            // Hide cards scrolled fully outside the viewport window so heads never bleed out
+            // Hide cards scrolled fully outside the projected mask window so zero sliver bleeds past dividers
             const visibleInScrollArea =
-                worldY - CARD_H * 0.5 < VIEWPORT_TOP_Y + 0.12 && worldY + CARD_H * 0.5 > VIEWPORT_BOTTOM_Y - 0.12;
+                worldY - CARD_H * 0.5 < CARD_CLIP_HALF_H + 0.08 && worldY + CARD_H * 0.5 > -CARD_CLIP_HALF_H - 0.08;
             item.root.enabled = visibleInScrollArea;
             if (!visibleInScrollArea) continue;
 
@@ -958,7 +1110,7 @@ export class SpectateLineup {
             'wheel',
             (event) => {
                 if (!this.active || this.firing) return;
-                this.targetScrollY = Math.max(0, Math.min(this.maxScrollY, this.targetScrollY + event.deltaY * 0.004));
+                this.targetScrollY = Math.max(0, Math.min(this.maxScrollY, this.targetScrollY + event.deltaY * 0.0055));
             },
             { passive: true },
         );
@@ -989,7 +1141,7 @@ export class SpectateLineup {
         for (const item of this.items) {
             if (!item.root.enabled) continue;
             if (item.box.intersectsRay(this.ray, this.tmpVec)) {
-                if (this.tmpVec.y > VIEWPORT_TOP_Y || this.tmpVec.y < VIEWPORT_BOTTOM_Y) continue;
+                if (this.tmpVec.y > CARD_CLIP_HALF_H || this.tmpVec.y < -CARD_CLIP_HALF_H) continue;
                 const d = start.distanceSq(this.tmpVec);
                 if (d < bestDistSq) {
                     bestDistSq = d;
@@ -1047,11 +1199,11 @@ export class SpectateLineup {
         root.addChild(slabEnt);
 
         const canvas = document.createElement('canvas');
-        canvas.width = 768;
-        canvas.height = 476;
+        canvas.width = 1024;
+        canvas.height = 608;
         drawResumeCardCanvas(canvas, entry, approved, false);
 
-        const { tex: faceTex, mat: faceMat } = this.makeCanvasTexture(canvas, 0.92);
+        const { tex: faceTex, mat: faceMat } = this.makeCanvasTexture(canvas, 0.94);
 
         const faceEnt = new Entity('card_face');
         faceEnt.addComponent('render', { type: 'plane', material: faceMat, castShadows: false, receiveShadows: false });
@@ -1060,9 +1212,13 @@ export class SpectateLineup {
         faceEnt.setLocalPosition(0, 0, CARD_D * 0.5 + 0.004);
         root.addChild(faceEnt);
 
+        // Keep 3D portrait head centered inside the alcove without overflowing left/top edges
+        const isTallHeadgear = TALL_HEADGEARS.has(entry.params.headgear);
+        const headScale = isTallHeadgear ? 0.52 : 0.64;
+        const headCenterY = isTallHeadgear ? 0.285 : 0.365;
         const headAnchor = new Entity(`card_head_anchor_${index}`);
-        headAnchor.setLocalPosition(-CARD_W * 0.36, CARD_H * 0.14, CARD_D * 0.5 + 0.24);
-        headAnchor.setLocalScale(0.76, 0.76, 0.76);
+        headAnchor.setLocalPosition(-0.954, headCenterY, CARD_D * 0.5 + 0.14);
+        headAnchor.setLocalScale(headScale, headScale, headScale);
         root.addChild(headAnchor);
 
         const headRig = new CartoonCharacterRig(headAnchor, this.graphicsDevice, entry.params, {
@@ -1120,10 +1276,12 @@ export class SpectateLineup {
         ctx.font = '800 34px "Microsoft YaHei", sans-serif';
         ctx.fillText('AI 选手履历墙', 28, 44);
 
+        const totalRows = Math.ceil(this.items.length / GRID_COLS);
+        const scrollHint = totalRows > 3 ? ` · 共 ${this.items.length} 名 (${totalRows} 行)，滚轮或拖拽翻页` : '';
         const sub =
             this.statusMessage ||
-            '已列出全部已注册 AI（内置 gemini-explorer-v1 按 3 种性格展开），点击 3D 卡片批准 1 ~ 6 名参战，滚轮或拖拽上下浏览';
-        ctx.fillStyle = this.statusMessage ? '#fde047' : '#c2d4ec';
+            `点击 3D 卡片批准 1 ~ ${MAX_APPROVED} 名 AI 参战（内置 gemini-explorer-v1 按 3 种性格展开）${scrollHint}`;
+        ctx.fillStyle = this.statusMessage ? '#fde047' : '#cbd5e1';
         ctx.font = '600 18px "Microsoft YaHei", sans-serif';
         ctx.fillText(sub, 28, 98);
 
@@ -1176,10 +1334,15 @@ export class SpectateLineup {
             ctx.lineWidth = 4;
             ctx.stroke();
 
+            btn.slabMat.diffuse = new Color().fromString(
+                btn.disabled ? '#1e293b' : hovered ? '#9a3412' : '#7c2d12',
+            );
+            btn.slabMat.update();
+
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = btn.disabled ? '#94a3b8' : '#fffbeb';
-            ctx.font = '900 34px "Microsoft YaHei", sans-serif';
+            ctx.font = '900 35px "Microsoft YaHei", sans-serif';
             const label = approvedCount > 0 ? `扣动发令枪 · 开赛 (${approvedCount}人)` : '请至少批准 1 名选手';
             ctx.fillText(label, W * 0.56, H * 0.5 + 2);
         } else {

@@ -1,7 +1,43 @@
 import type { BodyTypeSetting } from './character';
 
+export type QualityPreset = 'low' | 'balanced' | 'high';
+
+export interface QualityPresetConfig {
+    shadowResolution: number;
+    bumpinessScale: number;
+    maxLitLamps: number;
+    fireflyCount: number;
+    lampHaloEnabled: boolean;
+}
+
+/** 画质预设参数表：联动阴影分辨率、法线强度、最大发光路灯数与夜晚氛围特效。 */
+export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
+    low: {
+        shadowResolution: 1024,
+        bumpinessScale: 0.55,
+        maxLitLamps: 4,
+        fireflyCount: 0,
+        lampHaloEnabled: false,
+    },
+    balanced: {
+        shadowResolution: 2048,
+        bumpinessScale: 1.0,
+        maxLitLamps: 10,
+        fireflyCount: 26,
+        lampHaloEnabled: true,
+    },
+    high: {
+        shadowResolution: 4096,
+        bumpinessScale: 1.35,
+        maxLitLamps: 16,
+        fireflyCount: 42,
+        lampHaloEnabled: true,
+    },
+};
+
 export interface GameSettings {
     shadows: boolean;
+    quality: QualityPreset;
     showFps: boolean;
     spectateSpeed: number;
     spectateAutoStyle: boolean;
@@ -21,6 +57,7 @@ export class SettingsModal {
     private settings: GameSettings;
     private readonly callbacks: SettingsModalCallbacks;
     private readonly bodyTypeSelect: HTMLSelectElement;
+    private readonly qualitySelect: HTMLSelectElement;
     private readonly showFpsInput: HTMLInputElement;
 
     constructor(initial: GameSettings, callbacks: SettingsModalCallbacks) {
@@ -50,6 +87,18 @@ export class SettingsModal {
                         </span>
                         <input type="checkbox" data-key="shadows" ${initial.shadows ? 'checked' : ''} />
                     </label>
+
+                    <div class="settings-row">
+                        <span class="settings-label">
+                            <strong>画质预设</strong>
+                            <small>联动阴影分辨率、法线强度、发光路灯数与夜晚萤火虫</small>
+                        </span>
+                        <select data-key="quality" class="settings-select">
+                            <option value="low" ${initial.quality === 'low' ? 'selected' : ''}>流畅</option>
+                            <option value="balanced" ${initial.quality === 'balanced' ? 'selected' : ''}>均衡</option>
+                            <option value="high" ${initial.quality === 'high' ? 'selected' : ''}>精致</option>
+                        </select>
+                    </div>
 
                     <label class="settings-row">
                         <span class="settings-label">
@@ -145,6 +194,12 @@ export class SettingsModal {
             this.callbacks.onChange({ ...this.settings });
         });
 
+        this.qualitySelect = this.backdrop.querySelector('select[data-key="quality"]') as HTMLSelectElement;
+        this.qualitySelect.addEventListener('change', () => {
+            this.settings.quality = this.qualitySelect.value as QualityPreset;
+            this.callbacks.onChange({ ...this.settings });
+        });
+
         this.showFpsInput = this.backdrop.querySelector('input[data-key="showFps"]') as HTMLInputElement;
         this.showFpsInput.addEventListener('change', () => {
             this.settings.showFps = this.showFpsInput.checked;
@@ -188,6 +243,7 @@ export class SettingsModal {
 
     sync(next: GameSettings) {
         this.settings = { ...next };
+        this.qualitySelect.value = next.quality;
         this.bodyTypeSelect.value = next.bodyType;
         this.showFpsInput.checked = next.showFps;
     }

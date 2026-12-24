@@ -4,6 +4,7 @@ import {
     BLEND_ADDITIVE,
     BLEND_NONE,
     BLEND_NORMAL,
+    CULLFACE_FRONT,
     CULLFACE_NONE,
     Color,
     Entity,
@@ -52,14 +53,21 @@ import { describeMazeStyle, mazeStyleFromHex, type MazeStyleParams } from './maz
 import { MazeProps, type PropCollider } from './maze-props';
 import { DEFAULT_LAB_CONFIG, MazeLabPanel, type LabViewAngle, type MazeLabConfig } from './maze-lab';
 import { PaintTrail } from './paint-trail';
-import { SettingsModal, type GameSettings } from './settings-modal';
+import { QUALITY_PRESETS, SettingsModal, type GameSettings } from './settings-modal';
 import { SpectateLineup, hashKeyToHex, type ApprovedRacerEntry } from './spectate-lineup';
 import { StartScene } from './start-scene';
 import {
+    createCloudTexture,
     createFloorTexture,
+    createFortressRoofTexture,
+    createFortressTrimTexture,
+    createGoalPadTexture,
     createGraffitiWallTexture,
     createMoonTexture,
     createOuterWallTexture,
+    createSkyDomeTexture,
+    createSoftGlowTexture,
+    createStartPadTexture,
     createSunTexture,
     createWallTexture,
     type TextureSet,
@@ -69,7 +77,7 @@ import './style.css';
 const CELL = 2;
 const WALL_HEIGHT = 1.25;
 const WALL_THICKNESS = 0.32;
-const OUTER_WALL_HEIGHT = WALL_HEIGHT * 1.1;
+const OUTER_WALL_HEIGHT = WALL_HEIGHT * 1.15;
 const OUTER_WALL_THICKNESS = WALL_THICKNESS * 2;
 const OUTER_WALL_OFFSET = (OUTER_WALL_THICKNESS - WALL_THICKNESS) / 2;
 const MOVE_SPEED = 3.2; // cells per second
@@ -710,8 +718,224 @@ const wallMaterial = await materialById('wall');
 const outerWallMaterial = new StandardMaterial();
 const floorMaterial = await materialById('floor');
 const groundMaterial = await materialById('ground');
+const startPadMaterial = await materialById('startpad');
 const goalMaterial = await materialById('goal');
 const goalBeamMaterial = await materialById('goal-beam');
+
+// 地标底座程序化石刻/符文贴图与倒角环装饰
+const startPadTexSet = createStartPadTexture(graphicsDevice);
+startPadMaterial.diffuse = Color.WHITE;
+startPadMaterial.diffuseMap = startPadTexSet.diffuse;
+startPadMaterial.emissive = new Color().fromString('#ffd166');
+startPadMaterial.emissiveMap = startPadTexSet.emissive;
+startPadMaterial.emissiveIntensity = 0.62;
+startPadMaterial.normalMap = startPadTexSet.normal;
+startPadMaterial.bumpiness = 0.55;
+startPadMaterial.gloss = 0.48;
+startPadMaterial.update();
+
+const landmarkStoneMat = new StandardMaterial();
+landmarkStoneMat.diffuse = new Color().fromString('#3d4352');
+landmarkStoneMat.useMetalness = true;
+landmarkStoneMat.metalness = 0.15;
+landmarkStoneMat.gloss = 0.35;
+landmarkStoneMat.update();
+
+const startRimMat = new StandardMaterial();
+startRimMat.diffuse = new Color().fromString('#b88930');
+startRimMat.emissive = new Color().fromString('#5e410b');
+startRimMat.emissiveIntensity = 0.35;
+startRimMat.useMetalness = true;
+startRimMat.metalness = 0.55;
+startRimMat.gloss = 0.62;
+startRimMat.update();
+
+// 重置 startpad 根缩放，改为分层石座 + 金属倒角环 + 罗盘石刻盘面
+if (startPadEntity.render) {
+    startPadEntity.render.enabled = false;
+}
+startPadEntity.setLocalScale(1, 1, 1);
+const startPlinth = new Entity('startpad_plinth');
+startPlinth.addComponent('render', { type: 'cylinder', material: landmarkStoneMat, receiveShadows: true });
+startPlinth.setLocalPosition(0, -0.005, 0);
+startPlinth.setLocalScale(1.16, 0.04, 1.16);
+startPadEntity.addChild(startPlinth);
+const startRim = new Entity('startpad_rim');
+startRim.addComponent('render', { type: 'cylinder', material: startRimMat, receiveShadows: true });
+startRim.setLocalPosition(0, 0.012, 0);
+startRim.setLocalScale(1.0, 0.042, 1.0);
+startPadEntity.addChild(startRim);
+const startTopDisc = new Entity('startpad_disc');
+startTopDisc.addComponent('render', { type: 'cylinder', material: startPadMaterial, receiveShadows: true });
+startTopDisc.setLocalPosition(0, 0.022, 0);
+startTopDisc.setLocalScale(0.88, 0.04, 0.88);
+startPadEntity.addChild(startTopDisc);
+
+const goalPadTexSet = createGoalPadTexture(graphicsDevice);
+goalMaterial.diffuse = new Color().fromString('#2ee6a8');
+goalMaterial.diffuseMap = goalPadTexSet.diffuse;
+goalMaterial.emissive = new Color().fromString('#12b981');
+goalMaterial.emissiveMap = goalPadTexSet.emissive;
+goalMaterial.emissiveIntensity = 1.45;
+goalMaterial.normalMap = goalPadTexSet.normal;
+goalMaterial.bumpiness = 0.6;
+goalMaterial.gloss = 0.65;
+goalMaterial.update();
+
+const goalTrimMat = new StandardMaterial();
+goalTrimMat.diffuse = new Color().fromString('#26c493');
+goalTrimMat.emissive = new Color().fromString('#12b981');
+goalTrimMat.emissiveIntensity = 0.55;
+goalTrimMat.useMetalness = true;
+goalTrimMat.metalness = 0.5;
+goalTrimMat.gloss = 0.68;
+goalTrimMat.update();
+
+const goalPlinth = new Entity('goal_plinth');
+goalPlinth.addComponent('render', { type: 'cylinder', material: landmarkStoneMat, receiveShadows: true });
+goalPlinth.setLocalPosition(0, 0.015, 0);
+goalPlinth.setLocalScale(1.42, 0.04, 1.42);
+goalEntity.addChild(goalPlinth);
+const goalTrimRing = new Entity('goal_trim_ring');
+goalTrimRing.addComponent('render', { type: 'cylinder', material: goalTrimMat, receiveShadows: true });
+goalTrimRing.setLocalPosition(0, 0.032, 0);
+goalTrimRing.setLocalScale(1.28, 0.05, 1.28);
+goalEntity.addChild(goalTrimRing);
+for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const peg = new Entity(`goal_corner_stone_${i}`);
+    peg.addComponent('render', { type: 'box', material: landmarkStoneMat, castShadows: true, receiveShadows: true });
+    peg.setLocalPosition(Math.cos(a) * 0.66, 0.06, Math.sin(a) * 0.66);
+    peg.setLocalEulerAngles(0, 45, 0);
+    peg.setLocalScale(0.14, 0.12, 0.14);
+    goalEntity.addChild(peg);
+}
+
+// 程序化天空渐变穹顶（始终跟随相机位置，覆盖所有视角与时间段）
+let skyDomeTexture: Texture | null = null;
+const skyDomeMat = new StandardMaterial();
+skyDomeMat.diffuse = new Color(0, 0, 0);
+skyDomeMat.emissive = new Color(1, 1, 1);
+skyDomeMat.emissiveIntensity = 1.0;
+skyDomeMat.cull = CULLFACE_FRONT;
+skyDomeMat.depthWrite = false;
+skyDomeMat.useFog = false;
+skyDomeMat.useLighting = false;
+skyDomeMat.update();
+
+const skyDomeEntity = new Entity('sky_dome');
+skyDomeEntity.addComponent('render', {
+    type: 'sphere',
+    material: skyDomeMat,
+    castShadows: false,
+    receiveShadows: false,
+});
+skyDomeEntity.setLocalScale(440, 440, 440);
+app.root.addChild(skyDomeEntity);
+
+// 堡垒外墙城垛压顶、尖顶屋瓦、碎角风化石块与夜间灯窗共享材质
+const fortressTrimMat = new StandardMaterial();
+fortressTrimMat.diffuse = Color.WHITE;
+fortressTrimMat.glossInvert = true;
+fortressTrimMat.gloss = 1.0;
+fortressTrimMat.update();
+
+const fortressChipMat = new StandardMaterial();
+fortressChipMat.diffuse = new Color(0.82, 0.82, 0.84);
+fortressChipMat.glossInvert = true;
+fortressChipMat.gloss = 1.0;
+fortressChipMat.update();
+
+const fortressRoofMat = new StandardMaterial();
+fortressRoofMat.diffuse = Color.WHITE;
+fortressRoofMat.glossInvert = true;
+fortressRoofMat.gloss = 1.0;
+fortressRoofMat.update();
+
+const towerBeaconMat = new StandardMaterial();
+towerBeaconMat.diffuse = new Color().fromString('#ffdba3');
+towerBeaconMat.emissive = new Color().fromString('#ffc26e');
+towerBeaconMat.emissiveIntensity = 0.25;
+towerBeaconMat.useFog = false;
+towerBeaconMat.update();
+
+/**
+ * 构建单位尺寸（[-0.5, 0.5]^3）的轻微圆边立方体共享 Mesh，
+ * 通过内盒投影得到解析平滑法线与连续 UV，供城垛、塔楼压顶与碎角石块复用。
+ */
+function createRoundedBoxMesh(device: typeof graphicsDevice, bevel = 0.14): Mesh {
+    const r = Math.max(0.02, Math.min(0.45, bevel));
+    const inner = 0.5 - r;
+    const coords = [-0.5, -0.5 + r * 0.35, -inner, 0, inner, 0.5 - r * 0.35, 0.5];
+    const n = coords.length;
+    const clamp = (v: number) => Math.max(-inner, Math.min(inner, v));
+
+    const faces: Array<{
+        normal: [number, number, number];
+        uAxis: [number, number, number];
+        vAxis: [number, number, number];
+    }> = [
+        { normal: [1, 0, 0], uAxis: [0, 0, -1], vAxis: [0, 1, 0] },
+        { normal: [-1, 0, 0], uAxis: [0, 0, 1], vAxis: [0, 1, 0] },
+        { normal: [0, 1, 0], uAxis: [1, 0, 0], vAxis: [0, 0, -1] },
+        { normal: [0, -1, 0], uAxis: [1, 0, 0], vAxis: [0, 0, 1] },
+        { normal: [0, 0, 1], uAxis: [1, 0, 0], vAxis: [0, 1, 0] },
+        { normal: [0, 0, -1], uAxis: [-1, 0, 0], vAxis: [0, 1, 0] },
+    ];
+
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let f = 0; f < faces.length; f++) {
+        const { normal, uAxis, vAxis } = faces[f];
+        const baseVertex = f * n * n;
+        for (let iy = 0; iy < n; iy++) {
+            const v = coords[iy];
+            for (let ix = 0; ix < n; ix++) {
+                const u = coords[ix];
+                const px = normal[0] * 0.5 + uAxis[0] * u + vAxis[0] * v;
+                const py = normal[1] * 0.5 + uAxis[1] * u + vAxis[1] * v;
+                const pz = normal[2] * 0.5 + uAxis[2] * u + vAxis[2] * v;
+                const cx = clamp(px);
+                const cy = clamp(py);
+                const cz = clamp(pz);
+                let dx = px - cx;
+                let dy = py - cy;
+                let dz = pz - cz;
+                const len = Math.hypot(dx, dy, dz) || 1;
+                dx /= len;
+                dy /= len;
+                dz /= len;
+                positions.push(cx + dx * r, cy + dy * r, cz + dz * r);
+                normals.push(dx, dy, dz);
+                uvs.push(u + 0.5, v + 0.5);
+            }
+        }
+        for (let iy = 0; iy < n - 1; iy++) {
+            for (let ix = 0; ix < n - 1; ix++) {
+                const a = baseVertex + iy * n + ix;
+                const b = a + 1;
+                const c = baseVertex + (iy + 1) * n + ix + 1;
+                const d = baseVertex + (iy + 1) * n + ix;
+                indices.push(a, b, c, a, c, d);
+            }
+        }
+    }
+
+    const mesh = new Mesh(device);
+    mesh.setPositions(positions);
+    mesh.setNormals(normals);
+    mesh.setUvs(0, uvs);
+    mesh.setIndices(indices);
+    mesh.update();
+    return mesh;
+}
+
+const roundedMerlonMesh = createRoundedBoxMesh(graphicsDevice, 0.045);
+// 保持引用计数 >= 1，避免重建迷宫销毁旧城垛 MeshInstance 时把共享 Mesh 的 GPU 缓冲一并释放
+roundedMerlonMesh.incRefCount();
 
 // Scripts are imported through the bundler, so attach them via the entity (not <pc-script-instance>).
 playerEntity.addComponent('script');
@@ -960,27 +1184,29 @@ for (let i = 0; i < 64; i++) {
 }
 app.root.addChild(starsRoot);
 
-// 天空程序化云朵层（低多边形圆润云团，随时间段自动切换色调并缓慢飘动）
+// 天空程序化积云层（不透明球面梯度贴图着色，消除半透明叠影，分中/远两层形成柔和视差）
 const cloudsRoot = new Entity('sky_clouds');
+let cloudTexture: Texture | null = null;
+
 const cloudMainMat = new StandardMaterial();
 cloudMainMat.diffuse = new Color(0, 0, 0);
-cloudMainMat.emissive = new Color().fromString('#f4f7fc');
-cloudMainMat.emissiveIntensity = 1.05;
-cloudMainMat.opacity = 0.88;
-cloudMainMat.blendType = BLEND_NORMAL;
-cloudMainMat.depthWrite = false;
+cloudMainMat.emissive = new Color(1, 1, 1);
+cloudMainMat.emissiveIntensity = 1.0;
+cloudMainMat.blendType = BLEND_NONE;
+cloudMainMat.depthWrite = true;
 cloudMainMat.useFog = false;
+cloudMainMat.useLighting = false;
 cloudMainMat.update();
 
-const cloudShadeMat = new StandardMaterial();
-cloudShadeMat.diffuse = new Color(0, 0, 0);
-cloudShadeMat.emissive = new Color().fromString('#cfd9ea');
-cloudShadeMat.emissiveIntensity = 0.9;
-cloudShadeMat.opacity = 0.82;
-cloudShadeMat.blendType = BLEND_NORMAL;
-cloudShadeMat.depthWrite = false;
-cloudShadeMat.useFog = false;
-cloudShadeMat.update();
+const cloudFarMat = new StandardMaterial();
+cloudFarMat.diffuse = new Color(0, 0, 0);
+cloudFarMat.emissive = new Color(0.92, 0.94, 0.98);
+cloudFarMat.emissiveIntensity = 0.92;
+cloudFarMat.blendType = BLEND_NONE;
+cloudFarMat.depthWrite = true;
+cloudFarMat.useFog = false;
+cloudFarMat.useLighting = false;
+cloudFarMat.update();
 
 interface SkyCloud {
     entity: Entity;
@@ -992,38 +1218,81 @@ interface SkyCloud {
     bobPhase: number;
 }
 
-const CLOUD_MIN_X = -155;
-const CLOUD_MAX_X = 155;
+const CLOUD_MIN_X = -195;
+const CLOUD_MAX_X = 195;
 const cloudRng = createHexRng('C10D', 0x4b7e);
 const skyClouds: SkyCloud[] = [];
 
-for (let i = 0; i < 16; i++) {
-    const cloud = new Entity(`cloud_${i}`);
-    const puffs = 4 + Math.floor(cloudRng() * 4);
-    const scale = 1.15 + cloudRng() * 1.45;
-    for (let p = 0; p < puffs; p++) {
-        const isBase = p === 0 || cloudRng() < 0.35;
-        const puff = new Entity(`cloud_${i}_puff_${p}`);
+const buildCumulusCloud = (index: number, scale: number, mat: StandardMaterial, flatRatio: number) => {
+    const cloud = new Entity(`cloud_${index}`);
+    const addPuff = (name: string, x: number, y: number, z: number, rx: number, ry: number, rz: number) => {
+        const puff = new Entity(name);
         puff.addComponent('render', {
             type: 'sphere',
-            material: isBase ? cloudShadeMat : cloudMainMat,
+            material: mat,
             castShadows: false,
             receiveShadows: false,
         });
-        const spreadX = (p - (puffs - 1) * 0.5) * (3.6 + cloudRng() * 1.1);
-        const offsetY = isBase ? -0.55 - cloudRng() * 0.35 : 0.4 + cloudRng() * 1.85;
-        const offsetZ = (cloudRng() - 0.5) * 3.0;
-        const rx = (4.8 + cloudRng() * 2.8) * scale * (isBase ? 1.18 : 0.92);
-        const ry = (2.1 + cloudRng() * 1.3) * scale * (isBase ? 0.8 : 1.0);
-        const rz = (3.5 + cloudRng() * 1.9) * scale;
-        puff.setLocalPosition(spreadX * scale, offsetY * scale, offsetZ * scale);
-        puff.setLocalScale(rx, ry, rz);
+        puff.setLocalPosition(x * scale, y * scale, z * scale);
+        puff.setLocalScale(rx * scale, ry * scale * flatRatio, rz * scale);
         cloud.addChild(puff);
+    };
+
+    // 平整宽展的积云底盘（统一凝结高度，避免下缘参差像串珠）
+    addPuff(`cloud_${index}_deck_c`, 0, -0.35, 0, 12.2, 2.5, 6.2);
+    addPuff(`cloud_${index}_deck_l`, -5.6, -0.45, (cloudRng() - 0.5) * 1.4, 8.0, 2.2, 5.2);
+    addPuff(`cloud_${index}_deck_r`, 5.8, -0.42, (cloudRng() - 0.5) * 1.4, 7.8, 2.2, 5.0);
+
+    // 居中偏一侧的饱满主云峰
+    const peakBias = (cloudRng() - 0.5) * 2.2;
+    addPuff(`cloud_${index}_peak`, peakBias, 1.45, -0.3, 6.8 + cloudRng() * 1.6, 4.4 + cloudRng() * 1.2, 5.2);
+
+    // 左右高低错落的辅峰
+    addPuff(
+        `cloud_${index}_shoulder_l`,
+        peakBias - 4.2 - cloudRng() * 1.2,
+        0.75 + cloudRng() * 0.45,
+        0.55,
+        5.4 + cloudRng() * 1.3,
+        3.2 + cloudRng() * 0.8,
+        4.4,
+    );
+    addPuff(
+        `cloud_${index}_shoulder_r`,
+        peakBias + 4.3 + cloudRng() * 1.2,
+        0.65 + cloudRng() * 0.55,
+        -0.45,
+        5.2 + cloudRng() * 1.2,
+        3.0 + cloudRng() * 0.8,
+        4.3,
+    );
+
+    // 边缘一两块轻盈碎云，柔化整体轮廓
+    if (cloudRng() > 0.3) {
+        const side = cloudRng() < 0.5 ? -1 : 1;
+        addPuff(
+            `cloud_${index}_wisp`,
+            side * (9.2 + cloudRng() * 2.4),
+            -0.25 + cloudRng() * 0.4,
+            (cloudRng() - 0.5) * 2.0,
+            4.2 + cloudRng() * 1.4,
+            1.8 + cloudRng() * 0.5,
+            3.2,
+        );
     }
 
-    const cx = CLOUD_MIN_X + cloudRng() * (CLOUD_MAX_X - CLOUD_MIN_X);
-    const cy = 28 + cloudRng() * 34;
-    const cz = -58 - cloudRng() * 105;
+    cloud.setLocalEulerAngles(0, (cloudRng() - 0.5) * 26, 0);
+    return cloud;
+};
+
+// 中景积云（10 朵）与远景高空薄云（8 朵）
+for (let i = 0; i < 18; i++) {
+    const isFar = i >= 10;
+    const scale = isFar ? 1.55 + cloudRng() * 1.2 : 0.95 + cloudRng() * 0.85;
+    const cloud = buildCumulusCloud(i, scale, isFar ? cloudFarMat : cloudMainMat, isFar ? 0.72 : 1.0);
+    const cx = CLOUD_MIN_X + (i / 18) * (CLOUD_MAX_X - CLOUD_MIN_X) + (cloudRng() - 0.5) * 26;
+    const cy = isFar ? 44 + cloudRng() * 26 : 26 + cloudRng() * 18;
+    const cz = isFar ? -135 - cloudRng() * 75 : -68 - cloudRng() * 58;
     cloud.setLocalPosition(cx, cy, cz);
     cloudsRoot.addChild(cloud);
     skyClouds.push({
@@ -1031,52 +1300,132 @@ for (let i = 0; i < 16; i++) {
         x: cx,
         y: cy,
         z: cz,
-        speed: 1.05 + cloudRng() * 1.65,
+        speed: isFar ? 0.48 + cloudRng() * 0.55 : 0.95 + cloudRng() * 0.95,
         baseY: cy,
         bobPhase: cloudRng() * Math.PI * 2,
     });
 }
 app.root.addChild(cloudsRoot);
 
-function updateCloudAppearance(timeOfDay: 'morning' | 'noon' | 'night') {
-    if (timeOfDay === 'morning') {
-        cloudMainMat.emissive = new Color().fromString('#ffe8d1');
+function updateCloudAppearance(params: MazeStyleParams) {
+    cloudTexture?.destroy();
+    cloudTexture = createCloudTexture(graphicsDevice, params);
+    cloudMainMat.emissiveMap = cloudTexture;
+    cloudFarMat.emissiveMap = cloudTexture;
+
+    if (params.timeOfDay === 'morning') {
+        cloudMainMat.emissive = new Color(1.0, 0.98, 0.95);
         cloudMainMat.emissiveIntensity = 1.0;
-        cloudMainMat.opacity = 0.82;
-        cloudShadeMat.emissive = new Color().fromString('#d6b8b0');
-        cloudShadeMat.emissiveIntensity = 0.88;
-        cloudShadeMat.opacity = 0.74;
-    } else if (timeOfDay === 'noon') {
-        cloudMainMat.emissive = new Color().fromString('#f8fbff');
-        cloudMainMat.emissiveIntensity = 1.08;
-        cloudMainMat.opacity = 0.9;
-        cloudShadeMat.emissive = new Color().fromString('#cddbf0');
-        cloudShadeMat.emissiveIntensity = 0.92;
-        cloudShadeMat.opacity = 0.8;
+        cloudFarMat.emissive = new Color(0.95, 0.88, 0.85);
+        cloudFarMat.emissiveIntensity = 0.9;
+    } else if (params.timeOfDay === 'noon') {
+        cloudMainMat.emissive = new Color(1.0, 1.0, 1.0);
+        cloudMainMat.emissiveIntensity = 1.04;
+        cloudFarMat.emissive = new Color(0.88, 0.93, 1.0);
+        cloudFarMat.emissiveIntensity = 0.94;
     } else {
-        cloudMainMat.emissive = new Color().fromString('#3d4e70');
-        cloudMainMat.emissiveIntensity = 0.72;
-        cloudMainMat.opacity = 0.56;
-        cloudShadeMat.emissive = new Color().fromString('#24314c');
-        cloudShadeMat.emissiveIntensity = 0.6;
-        cloudShadeMat.opacity = 0.5;
+        cloudMainMat.emissive = new Color(0.82, 0.88, 1.0);
+        cloudMainMat.emissiveIntensity = 0.78;
+        cloudFarMat.emissive = new Color(0.65, 0.74, 0.92);
+        cloudFarMat.emissiveIntensity = 0.65;
     }
     cloudMainMat.update();
-    cloudShadeMat.update();
+    cloudFarMat.update();
 }
 
 let wallTexture: TextureSet | null = null;
 let outerWallTexture: TextureSet | null = null;
+let fortressTrimTexture: TextureSet | null = null;
+let fortressRoofTexture: TextureSet | null = null;
 let floorTexture: TextureSet | null = null;
 
 function destroyTextureSet(set: TextureSet | null) {
     set?.diffuse.destroy();
     set?.normal.destroy();
+    set?.gloss.destroy();
 }
+
+// 通用柔和光晕贴图，供路灯光晕面片（Billboard Halo）复用
+const softGlowTexture = createSoftGlowTexture(graphicsDevice);
 
 // 迷宫中立装饰道具（垃圾桶 / 邮筒 / 扫把 / 花盆 / 路灯），不参与碰撞
 const mazeProps = new MazeProps();
+mazeProps.setHaloTexture(softGlowTexture);
 app.root.addChild(mazeProps.root);
+
+// 夜晚漂浮萤火虫粒子（仅在夜晚时段启用，数量受画质预设控制）
+const MAX_FIREFLIES = 42;
+const firefliesRoot = new Entity('night_fireflies');
+const fireflyMats = ['#ecff96', '#ffd97a'].map((hex) => {
+    const m = new StandardMaterial();
+    m.diffuse = new Color(0, 0, 0);
+    m.emissive = new Color().fromString(hex);
+    m.emissiveIntensity = 2.4;
+    m.useFog = false;
+    m.useLighting = false;
+    m.update();
+    return m;
+});
+interface FireflyParticle {
+    entity: Entity;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    ampX: number;
+    ampY: number;
+    ampZ: number;
+    speed: number;
+    phase: number;
+    baseScale: number;
+}
+const fireflyRng = createHexRng('F1F1', 0x6c3d);
+const fireflies: FireflyParticle[] = [];
+for (let i = 0; i < MAX_FIREFLIES; i++) {
+    const e = new Entity(`firefly_${i}`);
+    e.addComponent('render', {
+        type: 'sphere',
+        material: fireflyMats[i % fireflyMats.length],
+        castShadows: false,
+        receiveShadows: false,
+    });
+    const baseScale = 0.055 + fireflyRng() * 0.038;
+    e.setLocalScale(baseScale, baseScale, baseScale);
+    firefliesRoot.addChild(e);
+    fireflies.push({
+        entity: e,
+        baseX: 0,
+        baseY: 0.8,
+        baseZ: 0,
+        ampX: 0.45 + fireflyRng() * 0.9,
+        ampY: 0.22 + fireflyRng() * 0.42,
+        ampZ: 0.45 + fireflyRng() * 0.9,
+        speed: 0.55 + fireflyRng() * 0.95,
+        phase: fireflyRng() * Math.PI * 2,
+        baseScale,
+    });
+}
+firefliesRoot.enabled = false;
+app.root.addChild(firefliesRoot);
+
+function repositionFireflies(cells: number) {
+    const span = Math.max(12, cells * CELL + 2.4);
+    const rng = createHexRng(layoutHex, 0xf12e);
+    for (const f of fireflies) {
+        f.baseX = (rng() - 0.5) * span;
+        f.baseY = 0.42 + rng() * 1.48;
+        f.baseZ = (rng() - 0.5) * span;
+        f.entity.setLocalPosition(f.baseX, f.baseY, f.baseZ);
+    }
+}
+
+function syncFireflyVisibility() {
+    const isNight = styleParams.timeOfDay === 'night';
+    const limit = QUALITY_PRESETS[gameSettings.quality].fireflyCount;
+    firefliesRoot.enabled = isNight && limit > 0 && (appMode === 'play' || appMode === 'spectate');
+    for (let i = 0; i < fireflies.length; i++) {
+        fireflies[i].entity.enabled = i < limit;
+    }
+}
 
 // 终点柔和辉光：低强度、平方反比衰减的绿色 omni 光，照亮周围墙面与地面
 const goalGlow = new Entity('goal_glow_light');
@@ -1095,20 +1444,27 @@ function setGoalWonVisual(isWon: boolean) {
     if (isWon) {
         goalMaterial.diffuse = new Color().fromString('#ffd166');
         goalMaterial.emissive = new Color().fromString('#ff9f1c');
-        goalMaterial.emissiveIntensity = 1.8;
+        goalMaterial.emissiveIntensity = 1.85;
         goalBeamMaterial.diffuse = new Color().fromString('#ffd166');
         goalBeamMaterial.emissive = new Color().fromString('#ffbe0b');
         goalBeamMaterial.emissiveIntensity = 2.2;
+        goalTrimMat.diffuse = new Color().fromString('#f5b83d');
+        goalTrimMat.emissive = new Color().fromString('#ff9f1c');
+        goalTrimMat.emissiveIntensity = 0.85;
     } else {
         goalMaterial.diffuse = new Color().fromString('#2ee6a8');
         goalMaterial.emissive = new Color().fromString('#12b981');
-        goalMaterial.emissiveIntensity = 1.4;
+        goalMaterial.emissiveIntensity = 1.45;
         goalBeamMaterial.diffuse = new Color().fromString('#2ee6a8');
         goalBeamMaterial.emissive = new Color().fromString('#2ee6a8');
         goalBeamMaterial.emissiveIntensity = 2.0;
+        goalTrimMat.diffuse = new Color().fromString('#26c493');
+        goalTrimMat.emissive = new Color().fromString('#12b981');
+        goalTrimMat.emissiveIntensity = 0.55;
     }
     goalMaterial.update();
     goalBeamMaterial.update();
+    goalTrimMat.update();
 }
 
 function invertColorFromHex(hex: string): Color {
@@ -1455,6 +1811,7 @@ let spectatePaused = false;
 
 const gameSettings: GameSettings = {
     shadows: true,
+    quality: 'balanced',
     showFps: true,
     spectateSpeed: 1.5,
     spectateAutoStyle: true,
@@ -1462,6 +1819,29 @@ const gameSettings: GameSettings = {
     elevation: 50,
     bodyType: 'auto',
 };
+
+function applyQualityPreset() {
+    const preset = QUALITY_PRESETS[gameSettings.quality];
+    if (sunEntity.light) {
+        sunEntity.light.shadowResolution = preset.shadowResolution;
+    }
+    wallMaterial.bumpiness = 0.65 * preset.bumpinessScale;
+    wallMaterial.update();
+    outerWallMaterial.bumpiness = 0.8 * preset.bumpinessScale;
+    outerWallMaterial.update();
+    fortressTrimMat.bumpiness = 0.72 * preset.bumpinessScale;
+    fortressTrimMat.update();
+    fortressChipMat.bumpiness = 0.8 * preset.bumpinessScale;
+    fortressChipMat.update();
+    fortressRoofMat.bumpiness = 0.78 * preset.bumpinessScale;
+    fortressRoofMat.update();
+    floorMaterial.bumpiness = 0.55 * preset.bumpinessScale;
+    floorMaterial.update();
+    labWallMat.bumpiness = 0.6 * preset.bumpinessScale;
+    labWallMat.update();
+    mazeProps.setQuality(preset.maxLitLamps, preset.lampHaloEnabled);
+    syncFireflyVisibility();
+}
 
 // 右上角 FPS 计数器（默认开启，可在设置中关闭）
 const fpsCounter = document.createElement('div');
@@ -1631,6 +2011,228 @@ function buildWalls(targetMaze: MazeData = maze, excludedKeys?: Set<string>) {
     for (const racer of spectateRacers) {
         racer.mover.walls = wallBoxes;
     }
+    buildFortressDetails(targetMaze);
+}
+
+interface TowerRoofRef {
+    roof: Entity;
+    finial: Entity;
+    cx: number;
+    cz: number;
+    towerH: number;
+    towerSize: number;
+}
+const towerRoofRefs: TowerRoofRef[] = [];
+
+/** 随样式种子 `styleParams.hex` 确定性派生塔楼尖顶高度、底圆大小与顶珠比例。 */
+function getTowerRoofSpec(styleHex: string) {
+    const rng = createHexRng(styleHex, 0x70f1);
+    return {
+        height: 0.48 + rng() * 0.72,
+        radiusScale: 0.94 + rng() * 0.4,
+        finialScale: 0.1 + rng() * 0.08,
+        yawOffset: rng() * 90,
+    };
+}
+
+function applyTowerRoofSpecs() {
+    if (towerRoofRefs.length === 0) return;
+    const spec = getTowerRoofSpec(styleParams.hex);
+    for (const ref of towerRoofRefs) {
+        const baseY = ref.towerH + 0.11;
+        const dia = ref.towerSize * spec.radiusScale;
+        ref.roof.setLocalPosition(ref.cx, baseY + spec.height * 0.5, ref.cz);
+        ref.roof.setLocalEulerAngles(0, 45 + spec.yawOffset, 0);
+        ref.roof.setLocalScale(dia, spec.height, dia);
+        ref.finial.setLocalPosition(ref.cx, baseY + spec.height + spec.finialScale * 0.35, ref.cz);
+        ref.finial.setLocalScale(spec.finialScale, spec.finialScale, spec.finialScale);
+    }
+}
+
+/**
+ * 为外围堡垒城墙补充带轻微圆边的切石城垛、四角尖顶石堡塔楼以及墙体瑕疵碎角（仅视觉，不参与碰撞与寻路）。
+ */
+function buildFortressDetails(targetMaze: MazeData) {
+    const rng = createHexRng(layoutHex, 0xf027);
+    towerRoofRefs.length = 0;
+    const halfW = (targetMaze.width * CELL) / 2;
+    const halfH = (targetMaze.height * CELL) / 2;
+    const outerHalfX = halfW + OUTER_WALL_OFFSET;
+    const outerHalfZ = halfH + OUTER_WALL_OFFSET;
+    const towerSize = OUTER_WALL_THICKNESS * 1.66;
+    const towerH = OUTER_WALL_HEIGHT + 0.54;
+    const allowMerlonShadows = targetMaze.width <= 32;
+
+    const addDecorBox = (
+        name: string,
+        material: StandardMaterial,
+        x: number,
+        y: number,
+        z: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        castShadows = allowMerlonShadows,
+    ) => {
+        const e = new Entity(name);
+        e.addComponent('render', { type: 'box', material, castShadows, receiveShadows: true });
+        e.setLocalPosition(x, y, z);
+        e.setLocalScale(sx, sy, sz);
+        mazeEntity.addChild(e);
+    };
+
+    const addRoundedStone = (
+        name: string,
+        material: StandardMaterial,
+        x: number,
+        y: number,
+        z: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        rot: [number, number, number] = [0, 0, 0],
+        castShadows = allowMerlonShadows,
+    ) => {
+        const e = new Entity(name);
+        const mi = new MeshInstance(roundedMerlonMesh, material, e);
+        mi.castShadows = castShadows;
+        mi.receiveShadows = true;
+        e.addComponent('render', { meshInstances: [mi] });
+        if (e.render) {
+            e.render.castShadows = castShadows;
+            e.render.receiveShadows = true;
+        }
+        e.setLocalPosition(x, y, z);
+        e.setLocalScale(sx, sy, sz);
+        if (rot[0] || rot[1] || rot[2]) e.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+        mazeEntity.addChild(e);
+    };
+
+    // 四角尖顶石堡塔楼
+    const corners: Array<[number, number]> = [
+        [-outerHalfX, -outerHalfZ],
+        [outerHalfX, -outerHalfZ],
+        [-outerHalfX, outerHalfZ],
+        [outerHalfX, outerHalfZ],
+    ];
+    for (let i = 0; i < corners.length; i++) {
+        const [cx, cz] = corners[i];
+        const sxSign = cx < 0 ? -1 : 1;
+        const szSign = cz < 0 ? -1 : 1;
+        // 塔身沿用外墙贴图
+        addDecorBox(`fortress_tower_${i}`, outerWallMaterial, cx, towerH / 2, cz, towerSize, towerH, towerSize, true);
+        // 带圆边的外挑切石檐口
+        addRoundedStone(
+            `fortress_tower_cap_${i}`,
+            fortressTrimMat,
+            cx,
+            towerH + 0.06,
+            cz,
+            towerSize + 0.16,
+            0.13,
+            towerSize + 0.16,
+            [0, 0, 0],
+            true,
+        );
+        // 塔顶四角圆边小垛口
+        const mOff = (towerSize + 0.04) * 0.36;
+        for (const ox of [-mOff, mOff]) {
+            for (const oz of [-mOff, mOff]) {
+                addRoundedStone(
+                    `fortress_tower_merlon_${i}`,
+                    fortressTrimMat,
+                    cx + ox,
+                    towerH + 0.2,
+                    cz + oz,
+                    0.24,
+                    0.2,
+                    0.24,
+                    [0, 0, 0],
+                    false,
+                );
+            }
+        }
+        // 尖顶圆锥与顶端灯珠（高度、底圆半径与屋瓦纹理均随样式种子变化）
+        const roof = new Entity(`fortress_tower_roof_${i}`);
+        roof.addComponent('render', {
+            type: 'cone',
+            material: fortressRoofMat,
+            castShadows: true,
+            receiveShadows: true,
+        });
+        mazeEntity.addChild(roof);
+
+        const finial = new Entity(`fortress_tower_beacon_${i}`);
+        finial.addComponent('render', {
+            type: 'sphere',
+            material: towerBeaconMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        mazeEntity.addChild(finial);
+        towerRoofRefs.push({ roof, finial, cx, cz, towerH, towerSize });
+
+        // 朝向迷宫外侧的窄灯窗（夜晚泛出柔和暖光）
+        addDecorBox(
+            `fortress_tower_slit_x_${i}`,
+            towerBeaconMat,
+            cx + sxSign * (towerSize * 0.504),
+            towerH * 0.68,
+            cz,
+            0.025,
+            0.28,
+            0.085,
+            false,
+        );
+        addDecorBox(
+            `fortress_tower_slit_z_${i}`,
+            towerBeaconMat,
+            cx,
+            towerH * 0.68,
+            cz + szSign * (towerSize * 0.504),
+            0.085,
+            0.28,
+            0.025,
+            false,
+        );
+    }
+
+    applyTowerRoofSpecs();
+
+    // 外围城墙顶部：略高、较密、带轻微圆边的切石城垛，统一尺寸仅允许少量微倾与风化色差
+    const merlonH = 0.24;
+    const merlonLen = targetMaze.width > 32 ? 0.92 : 0.62;
+    const merlonStride = targetMaze.width > 32 ? CELL * 1.5 : targetMaze.width > 19 ? 1.32 : 1.12;
+    const merlonThick = OUTER_WALL_THICKNESS * 0.88;
+    const cornerMargin = towerSize * 0.72 + merlonLen * 0.55;
+
+    const placeMerlon = (name: string, x: number, z: number, sx: number, sz: number) => {
+        const tilted = rng() < 0.18;
+        const rot: [number, number, number] = tilted
+            ? [(rng() - 0.5) * 4.8, (rng() - 0.5) * 5.2, (rng() - 0.5) * 4.8]
+            : [0, 0, 0];
+        addRoundedStone(
+            name,
+            tilted ? fortressChipMat : fortressTrimMat,
+            x,
+            OUTER_WALL_HEIGHT + merlonH / 2 - 0.01,
+            z,
+            sx,
+            merlonH,
+            sz,
+            rot,
+            allowMerlonShadows,
+        );
+    };
+
+    for (let x = -halfW + cornerMargin; x <= halfW - cornerMargin; x += merlonStride) {
+        placeMerlon('fortress_merlon_n', x, -outerHalfZ, merlonLen, merlonThick);
+        placeMerlon('fortress_merlon_s', x, outerHalfZ, merlonLen, merlonThick);
+    }
+    for (let z = -halfH + cornerMargin; z <= halfH - cornerMargin; z += merlonStride) {
+        placeMerlon('fortress_merlon_w', -outerHalfX, z, merlonThick, merlonLen);
+        placeMerlon('fortress_merlon_e', outerHalfX, z, merlonThick, merlonLen);
+    }
 }
 
 /**
@@ -1642,6 +2244,7 @@ function buildLabWalls(targetMaze: MazeData, config: MazeLabConfig) {
         mazeEntity.children[0].destroy();
     }
     wallBoxes.length = 0;
+    towerRoofRefs.length = 0;
 
     const wallH = config.wallHeight;
     const baseThick = config.wallThickness;
@@ -1653,9 +2256,10 @@ function buildLabWalls(targetMaze: MazeData, config: MazeLabConfig) {
     labWallMat.diffuse = Color.WHITE;
     labWallMat.diffuseMap = wallTexture?.diffuse ?? null;
     labWallMat.normalMap = wallTexture?.normal ?? null;
-    labWallMat.bumpiness = 0.6;
+    labWallMat.glossMap = wallTexture?.gloss ?? null;
+    labWallMat.bumpiness = 0.6 * QUALITY_PRESETS[gameSettings.quality].bumpinessScale;
     labWallMat.glossInvert = true;
-    labWallMat.gloss = styleParams.wallRoughness;
+    labWallMat.gloss = 1.0;
     labWallMat.opacity = config.wallOpacity;
     labWallMat.blendType = isTransparent ? BLEND_NORMAL : BLEND_NONE;
     labWallMat.depthWrite = true;
@@ -2432,14 +3036,17 @@ function applyMazeStyleHex(rawHex: string): boolean {
     const params = mazeStyleFromHex(normalized);
     styleParams = params;
 
+    const qualityPreset = QUALITY_PRESETS[gameSettings.quality];
+
     destroyTextureSet(wallTexture);
     wallTexture = createWallTexture(graphicsDevice, params);
     wallMaterial.diffuse = Color.WHITE;
     wallMaterial.diffuseMap = wallTexture.diffuse;
     wallMaterial.normalMap = wallTexture.normal;
-    wallMaterial.bumpiness = 0.65;
+    wallMaterial.glossMap = wallTexture.gloss;
+    wallMaterial.bumpiness = 0.65 * qualityPreset.bumpinessScale;
     wallMaterial.glossInvert = true;
-    wallMaterial.gloss = params.wallRoughness;
+    wallMaterial.gloss = 1.0;
     wallMaterial.update();
 
     destroyTextureSet(outerWallTexture);
@@ -2447,9 +3054,10 @@ function applyMazeStyleHex(rawHex: string): boolean {
     outerWallMaterial.diffuse = Color.WHITE;
     outerWallMaterial.diffuseMap = outerWallTexture.diffuse;
     outerWallMaterial.normalMap = outerWallTexture.normal;
-    outerWallMaterial.bumpiness = 0.8;
+    outerWallMaterial.glossMap = outerWallTexture.gloss;
+    outerWallMaterial.bumpiness = 0.8 * qualityPreset.bumpinessScale;
     outerWallMaterial.glossInvert = true;
-    outerWallMaterial.gloss = Math.min(0.96, params.wallRoughness + 0.04);
+    outerWallMaterial.gloss = 1.0;
     outerWallMaterial.update();
 
     destroyTextureSet(floorTexture);
@@ -2458,11 +3066,52 @@ function applyMazeStyleHex(rawHex: string): boolean {
     floorMaterial.diffuseMap = floorTexture.diffuse;
     floorMaterial.normalMap = floorTexture.normal;
     floorMaterial.normalMapTiling = new Vec2(size, size);
-    floorMaterial.bumpiness = 0.55;
+    floorMaterial.glossMap = floorTexture.gloss;
+    floorMaterial.glossMapTiling = new Vec2(size, size);
+    floorMaterial.bumpiness = 0.55 * qualityPreset.bumpinessScale;
     floorMaterial.diffuseMapTiling = new Vec2(size, size);
     floorMaterial.glossInvert = true;
-    floorMaterial.gloss = params.floorRoughness;
+    floorMaterial.gloss = 1.0;
     floorMaterial.update();
+
+    // 同步堡垒压顶切石贴图、碎角石块与塔楼尖顶屋瓦贴图（漫反射 + 法线 + 粗糙度）
+    destroyTextureSet(fortressTrimTexture);
+    fortressTrimTexture = createFortressTrimTexture(graphicsDevice, params);
+    fortressTrimMat.diffuse = Color.WHITE;
+    fortressTrimMat.diffuseMap = fortressTrimTexture.diffuse;
+    fortressTrimMat.normalMap = fortressTrimTexture.normal;
+    fortressTrimMat.glossMap = fortressTrimTexture.gloss;
+    fortressTrimMat.bumpiness = 0.72 * qualityPreset.bumpinessScale;
+    fortressTrimMat.glossInvert = true;
+    fortressTrimMat.gloss = 1.0;
+    fortressTrimMat.update();
+
+    fortressChipMat.diffuse = new Color(0.82, 0.82, 0.84);
+    fortressChipMat.diffuseMap = fortressTrimTexture.diffuse;
+    fortressChipMat.normalMap = fortressTrimTexture.normal;
+    fortressChipMat.glossMap = fortressTrimTexture.gloss;
+    fortressChipMat.bumpiness = 0.8 * qualityPreset.bumpinessScale;
+    fortressChipMat.glossInvert = true;
+    fortressChipMat.gloss = 1.0;
+    fortressChipMat.update();
+
+    destroyTextureSet(fortressRoofTexture);
+    fortressRoofTexture = createFortressRoofTexture(graphicsDevice, params);
+    fortressRoofMat.diffuse = Color.WHITE;
+    fortressRoofMat.diffuseMap = fortressRoofTexture.diffuse;
+    fortressRoofMat.normalMap = fortressRoofTexture.normal;
+    fortressRoofMat.glossMap = fortressRoofTexture.gloss;
+    fortressRoofMat.bumpiness = 0.78 * qualityPreset.bumpinessScale;
+    fortressRoofMat.glossInvert = true;
+    fortressRoofMat.gloss = 1.0;
+    fortressRoofMat.update();
+    applyTowerRoofSpecs();
+
+    // 更新天空渐变穹顶贴图
+    skyDomeTexture?.destroy();
+    skyDomeTexture = createSkyDomeTexture(graphicsDevice, params);
+    skyDomeMat.emissiveMap = skyDomeTexture;
+    skyDomeMat.update();
 
     groundMaterial.diffuse = new Color().fromString(params.groundColor);
     groundMaterial.update();
@@ -2485,10 +3134,13 @@ function applyMazeStyleHex(rawHex: string): boolean {
     }
 
     const isNight = params.timeOfDay === 'night';
+    towerBeaconMat.emissiveIntensity = isNight ? 2.2 : params.timeOfDay === 'morning' ? 0.85 : 0.15;
+    towerBeaconMat.update();
     sunVisual.enabled = !isNight;
     moonVisual.enabled = isNight;
     starsRoot.enabled = isNight;
-    updateCloudAppearance(params.timeOfDay);
+    syncFireflyVisibility();
+    updateCloudAppearance(params);
     applySoftFillLights(params);
     mazeProps.setTimeOfDay(params.timeOfDay);
     if (!isNight) {
@@ -3069,7 +3721,9 @@ function newGame(cells: number, nextLayoutHex = randomHex()) {
     floorEntity.setLocalScale(size * CELL + OUTER_WALL_THICKNESS * 2, 0.4, size * CELL + OUTER_WALL_THICKNESS * 2);
     floorMaterial.diffuseMapTiling = new Vec2(size, size);
     floorMaterial.normalMapTiling = new Vec2(size, size);
+    floorMaterial.glossMapTiling = new Vec2(size, size);
     floorMaterial.update();
+    repositionFireflies(size);
     startPadEntity.setPosition(worldX(0, size), 0.02, worldZ(0, size));
     goalEntity.setPosition(goalPos);
     mazeProps.build(maze, layoutHex, {
@@ -3129,8 +3783,11 @@ function setGameEntitiesVisible(visible: boolean) {
     hoverIndicatorRoot.enabled = visible;
     mazeProps.root.enabled = visible;
     if (!visible) {
+        firefliesRoot.enabled = false;
         hoveredSpectateRacerIndex = null;
         clearHoverIndicators();
+    } else {
+        syncFireflyVisibility();
     }
 }
 
@@ -3148,6 +3805,8 @@ const mazeLabPanel = new MazeLabPanel(labConfig, {
             maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
             floorEntity.setLocalScale(size * CELL + 1.4, 0.4, size * CELL + 1.4);
             floorMaterial.diffuseMapTiling = new Vec2(size, size);
+            floorMaterial.normalMapTiling = new Vec2(size, size);
+            floorMaterial.glossMapTiling = new Vec2(size, size);
             floorMaterial.update();
             labDistance = Math.max(labDistance, size * 1.45);
         }
@@ -3203,9 +3862,13 @@ const startScene = new StartScene(app, cameraEntity, {
 const settingsModal = new SettingsModal(gameSettings, {
     onChange: (next) => {
         const bodyTypeChanged = next.bodyType !== gameSettings.bodyType;
+        const qualityChanged = next.quality !== gameSettings.quality;
         Object.assign(gameSettings, next);
         if (sunEntity.light) {
             sunEntity.light.castShadows = gameSettings.shadows;
+        }
+        if (qualityChanged) {
+            applyQualityPreset();
         }
         fpsCounter.hidden = !gameSettings.showFps;
         cameraRig.elevation = gameSettings.elevation;
@@ -3306,12 +3969,15 @@ function enterLabMode() {
     paintTrailsRoot.enabled = false;
     hoverIndicatorRoot.enabled = false;
     mazeProps.root.enabled = false;
+    firefliesRoot.enabled = false;
 
     labConfig = mazeLabPanel.getConfig();
     size = labConfig.size;
     maze = generateMaze(size, size, createHexRng(layoutHex), labConfig.braidRatio, 0);
     floorEntity.setLocalScale(size * CELL + 1.4, 0.4, size * CELL + 1.4);
     floorMaterial.diffuseMapTiling = new Vec2(size, size);
+    floorMaterial.normalMapTiling = new Vec2(size, size);
+    floorMaterial.glossMapTiling = new Vec2(size, size);
     floorMaterial.update();
     buildLabWalls(maze, labConfig);
 
@@ -3526,8 +4192,29 @@ app.on('update', (dt: number) => {
             star.entity.setLocalScale(s, s, s);
         }
     }
+    // 让天空渐变穹顶始终居中于相机
+    const camPos = cameraEntity.getPosition();
+    skyDomeEntity.setPosition(camPos);
+
+    // 驱动夜晚漂浮萤火虫轻微穿梭与呼吸闪烁
+    if (firefliesRoot.enabled) {
+        const limit = QUALITY_PRESETS[gameSettings.quality].fireflyCount;
+        for (let i = 0; i < limit && i < fireflies.length; i++) {
+            const f = fireflies[i];
+            const t = celestialTime * f.speed + f.phase;
+            f.entity.setLocalPosition(
+                f.baseX + Math.sin(t * 0.9) * f.ampX,
+                f.baseY + Math.sin(t * 1.35 + 1.1) * f.ampY,
+                f.baseZ + Math.cos(t * 0.72 + 0.5) * f.ampZ,
+            );
+            const blink = Math.max(0.18, 0.55 + 0.55 * Math.sin(t * 2.2));
+            const s = f.baseScale * blink;
+            f.entity.setLocalScale(s, s, s);
+        }
+    }
+
     // 驱动天空云朵缓慢水平飘动与轻微起伏
-    mazeProps.update(dt);
+    mazeProps.update(dt, camPos);
     for (const cloud of skyClouds) {
         cloud.x += cloud.speed * dt;
         if (cloud.x > CLOUD_MAX_X) {
@@ -3838,5 +4525,6 @@ const debug: MazeGameDebug = {
 // then present the 3D start screen.
 applyCharacterHex(characterParams.hex);
 applyMazeStyleHex(styleParams.hex);
+applyQualityPreset();
 newGame(size, layoutHex);
 enterMenu();

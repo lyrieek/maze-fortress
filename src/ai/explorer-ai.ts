@@ -51,6 +51,7 @@ export type ExplorerPersonalityId = 'compass' | 'gambler' | 'sprinter';
 
 interface ExplorerTraits {
     label: string;
+    description: string;
     startWithCompass: boolean;
     compassInterval: number;
     compassWeight: number;
@@ -62,6 +63,7 @@ interface ExplorerTraits {
 const PERSONALITY_TRAITS: Record<ExplorerPersonalityId, ExplorerTraits> = {
     compass: {
         label: '稳健指南针',
+        description: '开局即使用指南针锁定大致方位，高频复核方向并稳步推进，容错率高。',
         startWithCompass: true,
         compassInterval: 10,
         compassWeight: 18,
@@ -71,6 +73,7 @@ const PERSONALITY_TRAITS: Record<ExplorerPersonalityId, ExplorerTraits> = {
     },
     gambler: {
         label: '幸运骰子控',
+        description: '偏向靠幸运骰子与直觉探索岔路，较少依赖指南针，风格灵活多变。',
         startWithCompass: false,
         compassInterval: 18,
         compassWeight: 8,
@@ -80,6 +83,7 @@ const PERSONALITY_TRAITS: Record<ExplorerPersonalityId, ExplorerTraits> = {
     },
     sprinter: {
         label: '直道冲刺手',
+        description: '遇到较短直道即果断加速冲刺，兼具定时指南针校准，主打节奏压制。',
         startWithCompass: true,
         compassInterval: 14,
         compassWeight: 12,
@@ -97,7 +101,7 @@ export class ExplorerAI implements MazeAIController {
     readonly id = 'gemini-explorer-v1';
     readonly name = '探索者-氢基米';
     readonly author = 'Gemini 4 Hydrogen';
-    readonly description = '擂主，基于有限视野建图 + 指南针定向 + 幸运骰子 + 直道冲刺的迷宫探索机器人';
+    readonly description: string;
     readonly personality: string;
     readonly bodyType?: RobotBodyType;
 
@@ -106,6 +110,7 @@ export class ExplorerAI implements MazeAIController {
     constructor(personality: ExplorerPersonalityId = 'compass') {
         this.traits = PERSONALITY_TRAITS[personality];
         this.personality = this.traits.label;
+        this.description = this.traits.description;
     }
 
     get personalityLabel(): string {

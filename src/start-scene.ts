@@ -38,37 +38,40 @@ function createPlaqueTexture(
     bgBottom: string,
     accentHex: string,
 ): Texture {
-    const width = 512;
-    const height = 160;
+    const width = 1024;
+    const height = 320;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d')!;
+    ctx.scale(2, 2);
+    const W = 512;
+    const H = 160;
 
     // Rich lacquered plaque background
-    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, bgTop);
     bg.addColorStop(1, bgBottom);
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, W, H);
 
     // Subtle decorative wood/stone sheen
-    const sheen = ctx.createLinearGradient(0, 0, width, height);
+    const sheen = ctx.createLinearGradient(0, 0, W, H);
     sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
     sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.0)');
     sheen.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
     ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, W, H);
 
     // Traditional double-line plaque border
     ctx.strokeStyle = '#d9a441';
     ctx.lineWidth = 5;
-    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.strokeRect(10, 10, W - 20, H - 20);
 
     ctx.strokeStyle = accentHex;
     ctx.globalAlpha = 0.65;
     ctx.lineWidth = 2;
-    ctx.strokeRect(20, 20, width - 40, height - 40);
+    ctx.strokeRect(20, 20, W - 40, H - 40);
     ctx.globalAlpha = 1;
 
     // Corner ornaments
@@ -76,9 +79,9 @@ function createPlaqueTexture(
     ctx.fillStyle = '#f6d365';
     for (const [cx, cy] of [
         [20, 20],
-        [width - 20 - cornerSize, 20],
-        [20, height - 20 - cornerSize],
-        [width - 20 - cornerSize, height - 20 - cornerSize],
+        [W - 20 - cornerSize, 20],
+        [20, H - 20 - cornerSize],
+        [W - 20 - cornerSize, H - 20 - cornerSize],
     ]) {
         ctx.fillRect(cx, cy, cornerSize, 3);
         ctx.fillRect(cx, cy + cornerSize - 3, cornerSize, 3);
@@ -87,19 +90,20 @@ function createPlaqueTexture(
     // Main title
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 3;
     ctx.fillStyle = '#fff8e1';
-    ctx.font = '700 62px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
-    ctx.fillText(title, width / 2, height * 0.44);
+    ctx.font = '800 62px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
+    ctx.fillText(title, W / 2, H * 0.41);
 
-    // Subtitle
-    ctx.shadowBlur = 4;
+    // Subtitle (larger, brighter & higher-contrast for 3D distance legibility)
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 5;
     ctx.shadowOffsetY = 1;
-    ctx.fillStyle = accentHex;
-    ctx.font = '600 22px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
-    ctx.fillText(subtitle, width / 2, height * 0.78);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 30px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
+    ctx.fillText(subtitle, W / 2, H * 0.77);
 
     const texture = new Texture(device, {
         width,
@@ -110,6 +114,7 @@ function createPlaqueTexture(
         magFilter: FILTER_LINEAR,
         addressU: ADDRESS_CLAMP_TO_EDGE,
         addressV: ADDRESS_CLAMP_TO_EDGE,
+        anisotropy: Math.min(8, device.maxAnisotropy),
     });
     texture.setSource(canvas);
     return texture;
@@ -189,40 +194,43 @@ interface DoorRig {
  * Creates a crisp metallic-bordered 3D label texture painted directly onto the settings toolbox.
  */
 function createToolboxLabelTexture(device: GraphicsDevice, title: string, subtitle: string): Texture {
-    const width = 512;
-    const height = 220;
+    const width = 1024;
+    const height = 440;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d')!;
+    ctx.scale(2, 2);
+    const W = 512;
+    const H = 220;
 
     // Deep enamelled plaque background matching the red/gold toolbox
-    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, '#3a1816');
     bg.addColorStop(1, '#1f0d0d');
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, W, H);
 
     // Subtle brushed highlight
-    const sheen = ctx.createLinearGradient(0, 0, width, height);
+    const sheen = ctx.createLinearGradient(0, 0, W, H);
     sheen.addColorStop(0, 'rgba(255, 224, 150, 0.14)');
     sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
     sheen.addColorStop(1, 'rgba(0, 0, 0, 0.25)');
     ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, W, H);
 
     // Brass border
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 8;
-    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.strokeRect(10, 10, W - 20, H - 20);
 
     // Corner rivets
     ctx.fillStyle = '#ffe59c';
     for (const [rx, ry] of [
         [28, 28],
-        [width - 28, 28],
-        [28, height - 28],
-        [width - 28, height - 28],
+        [W - 28, 28],
+        [28, H - 28],
+        [W - 28, H - 28],
     ]) {
         ctx.beginPath();
         ctx.arc(rx, ry, 7, 0, Math.PI * 2);
@@ -237,14 +245,14 @@ function createToolboxLabelTexture(device: GraphicsDevice, title: string, subtit
     ctx.shadowOffsetY = 3;
     ctx.fillStyle = '#fff9e6';
     ctx.font = '800 84px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
-    ctx.fillText(title, width / 2, height * 0.44);
+    ctx.fillText(title, W / 2, H * 0.42);
 
     // Subtitle
     ctx.shadowBlur = 4;
     ctx.shadowOffsetY = 1;
-    ctx.fillStyle = '#ffd166';
-    ctx.font = '600 32px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
-    ctx.fillText(subtitle, width / 2, height * 0.79);
+    ctx.fillStyle = '#ffe59c';
+    ctx.font = '700 40px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif';
+    ctx.fillText(subtitle, W / 2, H * 0.78);
 
     const texture = new Texture(device, {
         width,
@@ -255,6 +263,7 @@ function createToolboxLabelTexture(device: GraphicsDevice, title: string, subtit
         magFilter: FILTER_LINEAR,
         addressU: ADDRESS_CLAMP_TO_EDGE,
         addressV: ADDRESS_CLAMP_TO_EDGE,
+        anisotropy: Math.min(8, device.maxAnisotropy),
     });
     texture.setSource(canvas);
     return texture;
@@ -295,10 +304,10 @@ export class StartScene {
 
     private readonly ray = new Ray();
     private readonly tmpVec = new Vec3();
-    private readonly baseCamPos = new Vec3(0.35, 3.25, 10.6);
-    private readonly baseCamLook = new Vec3(0.35, 1.45, -0.7);
-    private readonly currentCamPos = new Vec3(0.35, 3.25, 10.6);
-    private readonly currentCamLook = new Vec3(0.35, 1.45, -0.7);
+    private readonly baseCamPos = new Vec3(0.25, 3.25, 11.2);
+    private readonly baseCamLook = new Vec3(0.25, 1.5, -0.8);
+    private readonly currentCamPos = new Vec3(0.25, 3.25, 11.2);
+    private readonly currentCamLook = new Vec3(0.25, 1.5, -0.8);
 
     constructor(app: AppBase, cameraEntity: Entity, callbacks: StartSceneCallbacks) {
         this.app = app;
@@ -323,19 +332,21 @@ export class StartScene {
             emissiveIntensity: 2.2,
         });
 
-        // Courtyard floor & steps (expanded for 3 doors + front-right settings pedestal)
-        addBox(this.root, 'courtyard_floor', [0.4, -0.25, 1.6], [17.8, 0.5, 9.8], stoneDark);
-        addBox(this.root, 'courtyard_inlay', [0.4, 0.01, 1.2], [14.4, 0.04, 6.4], stoneMid);
+        // Courtyard floor & steps (extended far past viewport edges; outer floor disables shadow receiving to avoid frustum cutoff line)
+        addBox(this.root, 'courtyard_floor', [0.2, -0.25, 6.0], [52.0, 0.5, 32.0], stoneDark, false);
+        addBox(this.root, 'courtyard_inlay', [0.2, 0.01, 1.4], [28.0, 0.04, 7.6], stoneMid, true);
 
-        // Back wall & decorative pilasters spanning 3 doors centered at x = -3.7, -0.2, 3.3
+        // Back wall & decorative wing walls spanning seamlessly beyond viewport sides
         addBox(this.root, 'back_wall_outer_l', [-5.75, 1.65, -1.6], [2.0, 3.3, 0.6], stoneMid);
         addBox(this.root, 'back_wall_gap_l', [-1.95, 1.65, -1.6], [1.26, 3.3, 0.6], stoneMid);
         addBox(this.root, 'back_wall_gap_r', [1.55, 1.65, -1.6], [1.26, 3.3, 0.6], stoneMid);
         addBox(this.root, 'back_wall_outer_r', [5.35, 1.65, -1.6], [2.0, 3.3, 0.6], stoneMid);
-        addBox(this.root, 'back_wall_top', [-0.2, 3.85, -1.6], [13.2, 1.1, 0.64], stoneDark);
+        addBox(this.root, 'back_wall_wing_l', [-16.3, 1.65, -1.6], [19.2, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_wing_r', [15.9, 1.65, -1.6], [19.2, 3.3, 0.6], stoneMid);
+        addBox(this.root, 'back_wall_top', [-0.2, 3.85, -1.6], [51.6, 1.1, 0.64], stoneDark);
 
-        // Decorative pillars (slightly taller and proud of the wall to avoid coplanar faces)
-        for (const px of [-6.55, -4.95, -2.5, -1.4, 1.0, 2.1, 4.55, 6.15]) {
+        // Decorative pillars (repeating outward along the wings as well)
+        for (const px of [-14.0, -11.0, -8.5, -6.55, -4.95, -2.5, -1.4, 1.0, 2.1, 4.55, 6.15, 8.2, 10.6, 13.6]) {
             addBox(this.root, `pillar_${px}`, [px, 2.24, -1.24], [0.36, 4.48, 0.36], stoneLight);
         }
 
@@ -414,16 +425,20 @@ export class StartScene {
             stoneLight,
         );
 
-        // Toolbox: 设置 (Settings) on a stone pedestal on the front-right
-        const tbX = 4.95;
-        const tbZ = 1.6;
-        addBox(this.root, 'toolbox_pedestal', [tbX, 0.36, tbZ], [1.85, 0.72, 1.38], stoneMid);
-        addBox(this.root, 'toolbox_pedestal_top', [tbX, 0.74, tbZ], [1.96, 0.08, 1.48], stoneLight);
+        // Toolbox: 设置 (Settings) mounted cleanly on a rotated stone pedestal on the front-right
+        const tbX = 4.45;
+        const tbZ = 1.45;
+        const toolboxStation = new Entity('toolbox_station');
+        toolboxStation.setLocalPosition(tbX, 0, tbZ);
+        toolboxStation.setLocalEulerAngles(0, -26, 0);
+        this.root.addChild(toolboxStation);
+
+        addBox(toolboxStation, 'toolbox_pedestal', [0, 0.36, 0], [1.85, 0.72, 1.38], stoneMid);
+        addBox(toolboxStation, 'toolbox_pedestal_top', [0, 0.74, 0], [1.96, 0.08, 1.48], stoneLight);
 
         const toolboxRoot = new Entity('toolbox_settings');
-        toolboxRoot.setLocalPosition(tbX, 0.78, tbZ);
-        toolboxRoot.setLocalEulerAngles(0, -28, 0);
-        this.root.addChild(toolboxRoot);
+        toolboxRoot.setLocalPosition(0, 0.78, 0);
+        toolboxStation.addChild(toolboxRoot);
 
         const boxRedMat = makeMaterial('#e04f44', { gloss: 0.55, metalness: 0.2 });
         const steelMat = makeMaterial('#94a3b8', { metalness: 0.8, gloss: 0.75 });
@@ -440,12 +455,12 @@ export class StartScene {
             '调整游玩参数',
         );
         this.toolboxLabelMat = new StandardMaterial();
-        this.toolboxLabelMat.diffuse = Color.WHITE;
-        this.toolboxLabelMat.diffuseMap = toolboxLabelTex;
+        this.toolboxLabelMat.useLighting = false;
+        this.toolboxLabelMat.diffuse = Color.BLACK;
+        this.toolboxLabelMat.specular = Color.BLACK;
         this.toolboxLabelMat.emissive = Color.WHITE;
         this.toolboxLabelMat.emissiveMap = toolboxLabelTex;
-        this.toolboxLabelMat.emissiveIntensity = 0.8;
-        this.toolboxLabelMat.gloss = 0.45;
+        this.toolboxLabelMat.emissiveIntensity = 0.92;
         this.toolboxLabelMat.update();
 
         // Toolbox lower body (wider/taller so the painted 3D label reads crisply)
@@ -455,30 +470,19 @@ export class StartScene {
         addBox(toolboxRoot, 'tb_latch_l', [-0.46, 0.56, 0.45], [0.14, 0.16, 0.05], this.toolboxAccentMat);
         addBox(toolboxRoot, 'tb_latch_r', [0.46, 0.56, 0.45], [0.14, 0.16, 0.05], this.toolboxAccentMat);
 
-        // 3D Label plate painted directly onto the front face of the toolbox body
+        // Single crisp 3D label plate mounted flush on the front face of the toolbox (plane avoids edge stretching)
         addBox(toolboxRoot, 'tb_front_label_frame', [0, 0.28, 0.448], [1.3, 0.46, 0.025], this.toolboxAccentMat, false);
-        addBox(toolboxRoot, 'tb_front_label', [0, 0.28, 0.465], [1.22, 0.4, 0.02], this.toolboxLabelMat, false);
-
-        // Secondary crisp label plate on the front face of the stone pedestal
-        const pedLabelTex = createToolboxLabelTexture(
-            this.app.graphicsDevice,
-            '工具箱设置',
-            '点击箱体打开选项',
-        );
-        const pedLabelMat = new StandardMaterial();
-        pedLabelMat.diffuse = Color.WHITE;
-        pedLabelMat.diffuseMap = pedLabelTex;
-        pedLabelMat.emissive = Color.WHITE;
-        pedLabelMat.emissiveMap = pedLabelTex;
-        pedLabelMat.emissiveIntensity = 0.62;
-        pedLabelMat.gloss = 0.4;
-        pedLabelMat.update();
-
-        const pedLabelRoot = new Entity('toolbox_pedestal_label_root');
-        pedLabelRoot.setLocalPosition(tbX, 0.36, tbZ);
-        pedLabelRoot.setLocalEulerAngles(0, -28, 0);
-        this.root.addChild(pedLabelRoot);
-        addBox(pedLabelRoot, 'tb_ped_label', [0, 0, 0.71], [1.56, 0.46, 0.04], pedLabelMat, false);
+        const tbLabelPlane = new Entity('tb_front_label');
+        tbLabelPlane.addComponent('render', {
+            type: 'plane',
+            material: this.toolboxLabelMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        tbLabelPlane.setLocalEulerAngles(90, 0, 0);
+        tbLabelPlane.setLocalPosition(0, 0.28, 0.465);
+        tbLabelPlane.setLocalScale(1.22, 1, 0.4);
+        toolboxRoot.addChild(tbLabelPlane);
 
         // Lid pivot at the back edge (z = -0.44, y = 0.65)
         this.toolboxLidPivot = new Entity('tb_lid_pivot');
@@ -571,12 +575,12 @@ export class StartScene {
             glowHex,
         );
         const plaqueFaceMat = new StandardMaterial();
-        plaqueFaceMat.diffuse = Color.WHITE;
-        plaqueFaceMat.diffuseMap = plaqueTexture;
+        plaqueFaceMat.useLighting = false;
+        plaqueFaceMat.diffuse = Color.BLACK;
+        plaqueFaceMat.specular = Color.BLACK;
         plaqueFaceMat.emissive = Color.WHITE;
         plaqueFaceMat.emissiveMap = plaqueTexture;
-        plaqueFaceMat.emissiveIntensity = 0.85;
-        plaqueFaceMat.gloss = 0.45;
+        plaqueFaceMat.emissiveIntensity = 0.92;
         plaqueFaceMat.update();
 
         // Backing board sits flush on top of frame_top (y = 3.09)
@@ -586,8 +590,18 @@ export class StartScene {
         addBox(doorRoot, `${name}_plaque_border_bot`, [0, 3.11, 0.16], [2.2, 0.04, 0.18], goldTrim);
         addBox(doorRoot, `${name}_plaque_border_l`, [-1.06, 3.45, 0.16], [0.08, 0.64, 0.18], goldTrim);
         addBox(doorRoot, `${name}_plaque_border_r`, [1.06, 3.45, 0.16], [0.08, 0.64, 0.18], goldTrim);
-        // Textured front plaque face (proud of backing at z = 0.20..0.23, zero Z-fighting)
-        addBox(doorRoot, `${name}_plaque_face`, [0, 3.45, 0.215], [1.96, 0.6, 0.03], plaqueFaceMat, false);
+        // Textured front plaque face as a camera-facing plane (crisp text, zero side stretching)
+        const plaqueFace = new Entity(`${name}_plaque_face`);
+        plaqueFace.addComponent('render', {
+            type: 'plane',
+            material: plaqueFaceMat,
+            castShadows: false,
+            receiveShadows: false,
+        });
+        plaqueFace.setLocalEulerAngles(90, 0, 0);
+        plaqueFace.setLocalPosition(0, 3.45, 0.215);
+        plaqueFace.setLocalScale(1.96, 1, 0.6);
+        doorRoot.addChild(plaqueFace);
 
         // Hinge pivot at left inner edge (x = -0.82, z = 0.06)
         const hinge = new Entity(`${name}_hinge`);

@@ -1,4 +1,4 @@
-import { Color, Entity, StandardMaterial } from 'playcanvas';
+import { BLEND_ADDITIVE, CULLFACE_NONE, Color, Entity, StandardMaterial, type Texture, type Vec3 } from 'playcanvas';
 
 import { createHexRng } from './hex';
 import { DIRECTION_DELTAS, canMove, type Direction, type MazeData } from './maze';
@@ -26,7 +26,11 @@ export interface MazePropsLayout {
 
 interface StreetLamp {
     light: Entity;
+    hasLightComponent: boolean;
+    lightRank: number;
     glassMat: StandardMaterial;
+    haloPivot: Entity | null;
+    haloPlane: Entity | null;
     phase: number;
 }
 
@@ -40,11 +44,17 @@ const FACE_AWAY_YAW: Record<Direction, number> = {
     west: 90,
 };
 
-/** 同一时刻允许真正发光（带 omni 光源）的路灯上限，其余路灯仅保留自发光灯罩以控制开销。 */
-const MAX_LIT_LAMPS = 10;
+/** 最多为多少盏均匀分布的路灯预先挂载 omni 光源，实际启用的数量由画质预设动态控制。 */
+const MAX_LIT_CANDIDATES = 16;
 const MAX_PROPS = 96;
 
-function mat(hex: string, gloss = 0.45, metalness = 0.05, emissiveHex?: string, emissiveIntensity = 1): StandardMaterial {
+function mat(
+    hex: string,
+    gloss = 0.45,
+    metalness = 0.05,
+    emissiveHex?: string,
+    emissiveIntensity = 1,
+): StandardMaterial {
     const m = new StandardMaterial();
     m.diffuse = new Color().fromString(hex);
     m.useMetalness = true;
@@ -127,7 +137,12 @@ export function planMazeProps(maze: MazeData, seedHex: string): MazePropPlacemen
     for (let i = 0; i < decorCount; i++) {
         const d = deadEnds[i];
         used.add(`${d.x},${d.y}`);
-        placements.push({ kind: decorKinds[Math.floor(rng() * decorKinds.length)], cellX: d.x, cellY: d.y, wallDir: d.back });
+        placements.push({
+            kind: decorKinds[Math.floor(rng() * decorKinds.length)],
+            cellX: d.x,
+            cellY: d.y,
+            wallDir: d.back,
+        });
     }
 
     // 路灯之间保持最小曼哈顿间距，避免扎堆
@@ -173,6 +188,40 @@ export class MazeProps {
     private time = 0;
     private lampIntensity = 0;
     private timeOfDay: TimeOfDay = 'noon';
+    private maxLitLamps = 10;
+    private haloEnabled = true;
+    private haloMat: StandardMaterial | null = null;
+    private haloTexture: Texture | null = null;
+
+    /** 设置用于路灯柔和光晕面片（Billboard Halo）的径向渐变贴图。 */
+    setHaloTexture(texture: Texture) {
+        this.haloTexture = texture;
+        if (!this.haloMat) {
+            this.haloMat = new StandardMaterial();
+            this.haloMat.diffuse = new Color(0, 0, 0);
+            this.haloMat.emissive = new Color().fromString('#ffcb7d');
+            this.haloMat.emissiveMap = texture;
+            this.haloMat.emissiveIntensity = 0.36;
+            this.haloMat.opacity = 0;
+            this.haloMat.blendType = BLEND_ADDITIVE;
+            this.haloMat.depthWrite = false;
+            this.haloMat.useFog = false;
+            this.haloMat.useLighting = false;
+            this.haloMat.cull = CULLFACE_NONE;
+            this.haloMat.update();
+        } else {
+            this.haloMat.emissiveMap = texture;
+            this.haloMat.update();
+        }
+        this.applyLampState();
+    }
+
+    /** 按画质预设动态调整最大发光路灯数与光晕开关（无需重建道具）。 */
+    setQuality(maxLitLamps: number, haloEnabled: boolean) {
+        this.maxLitLamps = Math.max(0, Math.min(MAX_LIT_CANDIDATES, maxLitLamps));
+        this.haloEnabled = haloEnabled;
+        this.applyLampState();
+    }
 
     // 共享材质
     private readonly ironMat = mat('#2a3140', 0.62, 0.7);
@@ -199,8 +248,8 @@ export class MazeProps {
         const rng = createHexRng(seedHex, 0x1a2b);
         let litCount = 0;
         const lampCount = placements.filter((p) => p.kind === 'streetLamp').length;
-        // 让带真实光源的路灯在全部路灯中均匀分布
-        const litEvery = Math.max(1, Math.ceil(lampCount / MAX_LIT_LAMPS));
+        // 让带真实光源的路灯在全部路灯中均匀分布（预留 MAX_LIT_CANDIDATES 供画质预设动态开关）
+        const litEvery = Math.max(1, Math.ceil(lampCount / MAX_LIT_CANDIDATES));
         let lampIndex = 0;
 
         for (const p of placements) {
@@ -211,13 +260,14 @@ export class MazeProps {
             holder.setLocalEulerAngles(0, FACE_AWAY_YAW[p.wallDir], 0);
 
             if (p.kind === 'streetLamp') {
-                const lit = lampIndex % litEvery === 0 && litCount < MAX_LIT_LAMPS;
+                const lit = lampIndex % litEvery === 0 && litCount < MAX_LIT_CANDIDATES;
+                const rank = lit ? litCount : Number.POSITIVE_INFINITY;
                 lampIndex++;
                 if (lit) litCount++;
                 const px = center.x + delta.dx * (toWall - 0.16);
                 const pz = center.z + delta.dy * (toWall - 0.16);
                 holder.setLocalPosition(px, 0, pz);
-                this.buildStreetLamp(holder, lit, rng());
+                this.buildStreetLamp(holder, lit, rank, rng());
                 const spec = PROP_COLLIDER_SPECS.streetLamp;
                 this.colliders.push({ x: px, z: pz, radius: spec.radius, height: spec.height });
             } else {
@@ -263,24 +313,45 @@ export class MazeProps {
         const timeOfDay = this.timeOfDay;
         this.lampIntensity = timeOfDay === 'night' ? 2.6 : timeOfDay === 'morning' ? 0.7 : 0;
         const glassGlow = timeOfDay === 'night' ? 2.4 : timeOfDay === 'morning' ? 1.0 : 0.35;
+        const showHalo = this.haloEnabled && this.lampIntensity > 0 && Boolean(this.haloMat);
+        if (this.haloMat) {
+            const targetEmissive = timeOfDay === 'night' ? 0.36 : timeOfDay === 'morning' ? 0.14 : 0;
+            this.haloMat.emissiveIntensity = targetEmissive;
+            this.haloMat.opacity = timeOfDay === 'night' ? 0.24 : timeOfDay === 'morning' ? 0.1 : 0;
+            this.haloMat.update();
+        }
         for (const lamp of this.lamps) {
             lamp.glassMat.emissiveIntensity = glassGlow;
             lamp.glassMat.update();
             if (lamp.light.light) {
-                lamp.light.enabled = this.lampIntensity > 0;
+                const shouldLight =
+                    this.lampIntensity > 0 && lamp.hasLightComponent && lamp.lightRank < this.maxLitLamps;
+                lamp.light.enabled = shouldLight;
                 lamp.light.light.intensity = this.lampIntensity;
+            }
+            if (lamp.haloPivot) {
+                lamp.haloPivot.enabled = showHalo;
             }
         }
     }
 
-    /** 每帧更新：路灯极轻微的呼吸闪烁，营造柔和的生活气息。 */
-    update(dt: number) {
+    /** 每帧更新：路灯极轻微的呼吸闪烁，并让柔和光晕面片（Billboard Halo）始终朝向相机。 */
+    update(dt: number, cameraPos?: Vec3) {
         if (this.lampIntensity <= 0 || !this.root.enabled) return;
         this.time += dt;
+        const showHalo = this.haloEnabled && Boolean(this.haloMat);
         for (const lamp of this.lamps) {
-            if (!lamp.light.light) continue;
-            const flicker = 1 + Math.sin(this.time * 2.1 + lamp.phase) * 0.035 + Math.sin(this.time * 7.3 + lamp.phase * 2) * 0.015;
-            lamp.light.light.intensity = this.lampIntensity * flicker;
+            const flicker =
+                1 + Math.sin(this.time * 2.1 + lamp.phase) * 0.035 + Math.sin(this.time * 7.3 + lamp.phase * 2) * 0.015;
+            if (lamp.light.enabled && lamp.light.light) {
+                lamp.light.light.intensity = this.lampIntensity * flicker;
+            }
+            if (showHalo && lamp.haloPivot && lamp.haloPlane) {
+                if (cameraPos) lamp.haloPivot.lookAt(cameraPos);
+                const baseSize = this.timeOfDay === 'night' ? 0.74 : 0.5;
+                const s = baseSize * (0.97 + flicker * 0.03);
+                lamp.haloPlane.setLocalScale(s, 1, s);
+            }
         }
     }
 
@@ -343,12 +414,20 @@ export class MazeProps {
             const a = rng() * Math.PI * 2;
             const r = 0.12 + rng() * 0.06;
             const fm = this.flowerMats[Math.floor(rng() * this.flowerMats.length)];
-            part(holder, 'sphere', fm, [Math.cos(a) * r, 0.58 + rng() * 0.1, Math.sin(a) * r], [0.07, 0.07, 0.07], [0, 0, 0], false);
+            part(
+                holder,
+                'sphere',
+                fm,
+                [Math.cos(a) * r, 0.58 + rng() * 0.1, Math.sin(a) * r],
+                [0.07, 0.07, 0.07],
+                [0, 0, 0],
+                false,
+            );
         }
     }
 
-    /** 路灯：底座 + 灯柱 + 悬臂 + 灯笼式灯罩；可选附带柔和的暖色 omni 点光源（不投射阴影）。 */
-    private buildStreetLamp(holder: Entity, lit: boolean, phase: number) {
+    /** 路灯：底座 + 灯柱 + 悬臂 + 灯笼式灯罩；附带柔和光晕面片与可选的暖色 omni 点光源（不投射阴影）。 */
+    private buildStreetLamp(holder: Entity, lit: boolean, lightRank: number, phase: number) {
         part(holder, 'cylinder', this.ironMat, [0, 0.06, 0], [0.24, 0.12, 0.24]);
         part(holder, 'cylinder', this.ironMat, [0, 1.0, 0], [0.07, 1.9, 0.07]);
         part(holder, 'cylinder', this.darkMetalMat, [0, 0.4, 0], [0.11, 0.06, 0.11], [0, 0, 0], false);
@@ -376,6 +455,34 @@ export class MazeProps {
             });
         }
         holder.addChild(lightEntity);
-        this.lamps.push({ light: lightEntity, glassMat, phase: phase * Math.PI * 2 });
+
+        let haloPivot: Entity | null = null;
+        let haloPlane: Entity | null = null;
+        if (this.haloTexture && this.haloMat) {
+            haloPivot = new Entity('lamp_halo_pivot');
+            haloPivot.setLocalPosition(0, 1.77, 0.44);
+            haloPlane = new Entity('lamp_halo');
+            haloPlane.addComponent('render', {
+                type: 'plane',
+                material: this.haloMat,
+                castShadows: false,
+                receiveShadows: false,
+            });
+            // PlayCanvas plane 法线默认朝 +Y，旋转 90° 让其对齐 pivot 的 -Z（lookAt 目标方向）
+            haloPlane.setLocalEulerAngles(90, 0, 0);
+            haloPlane.setLocalScale(0.74, 1, 0.74);
+            haloPivot.addChild(haloPlane);
+            holder.addChild(haloPivot);
+        }
+
+        this.lamps.push({
+            light: lightEntity,
+            hasLightComponent: lit,
+            lightRank,
+            glassMat,
+            haloPivot,
+            haloPlane,
+            phase: phase * Math.PI * 2,
+        });
     }
 }
